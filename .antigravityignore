@@ -1,0 +1,32 @@
+# Build outputs & generated Android/Java artifacts
+build/
+out/
+*.class
+*.dex
+*.apk
+*.aab
+*.ap_
+*.idsig
+*.zip
+*.tar.gz
+*.jar
+
+# Signing keys & local secret env files (never inspect or leak)
+*.keystore
+*.jks
+*.p12
+*.pem
+.signing.env
+.env
+.env.*
+
+# Git internals, IDE & OS metadata
+.git/
+.idea/
+.vscode/
+.gradle/
+*.iml
+.DS_Store
+Thumbs.db
+*.log
+*.tmp

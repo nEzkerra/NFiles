@@ -81,6 +81,7 @@
 
 ```
 .
+├── .antigravityignore           # Excludes build/, binaries, secrets & IDE/OS metadata from agent context
 ├── .github/
 │   └── workflows/
 │       └── release.yml          # Automated APK build, lint/perm/v3 gates & Release upload
