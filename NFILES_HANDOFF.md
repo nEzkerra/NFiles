@@ -1,9 +1,9 @@
 # NFiles (`com.nfiles.app`) — Project Handoff & Architecture Guide
 
-> **Current Version:** `v0.5.0` (`versionCode 11`) — 100% Native Android (Pure Java, Android SDK 35, 120 Hz, zero WebView, zero external dependencies).
+> **Current Version:** `v0.6.0` (`versionCode 12`) — 100% Native Android (Pure Java, Android SDK 35, 120 Hz, zero WebView, zero external dependencies).
 > **Visible App Name:** `NFiles` (`android:label="NFiles"`)
 > **Android Package ID:** `com.nfiles.app`
-> **Primary Repository (GitHub):** `nEzkerra/NFiles`
+> **Primary Repository (GitHub):** `nEzkerra/NFiles` (public)
 > **Release Signing Keystore:** `nfiles.keystore` (gitignored, excluded from Git — Certificate SHA-256: `AA:8F:F0:10:35:7D:7D:28:C5:31:39:AC:CB:CB:39:37:F5:DD:38:24:2E:5F:F6:DF:C3:C2:FA:33:F0:48:4A:09`)
 > **Google Drive Signing Backup Folder:** `NFiles-Signing` (ID: `1qYboK8Q4CiM-_yq6d4I5gj2RWL9S131u` under `11Oc1ji9gdIS3lQx3ZXze5cvsSjSmOvmF`)
 
@@ -16,7 +16,9 @@
   - `android.permission.MANAGE_EXTERNAL_STORAGE`
   - `android.permission.READ_EXTERNAL_STORAGE` (`maxSdkVersion="32"`)
   - `android.permission.WRITE_EXTERNAL_STORAGE` (`maxSdkVersion="29"`)
-  - **ZERO** internet, camera, contacts, location, microphone, or vibrate permissions. Always verify with `aapt2 dump permissions` on every build.
+  - `android.permission.INTERNET` *(strictly for GitHub Releases updater & APK download)*
+  - `android.permission.REQUEST_INSTALL_PACKAGES` *(strictly for in-app APK update installer hand-off)*
+  - **ZERO** camera, contacts, location, microphone, vibrate, or telemetry permissions. Always verify with `aapt2 dump permissions` on every build.
 - **Minimal Monochrome & DotMatrix Design Identity:**
   - Clean matte monochrome surfaces (Light `#F3F4F6`/`#FFFFFF`, Dark `#0B0B0C`/`#161618`, optional **AMOLED** `#000000` locked to Dark mode only, optional subtle **Dot Grid** canvas texture).
   - **5 WCAG AA Contrast-Adaptive Accents** (`red` / `"Rojo"`, `blue`, `yellow`, `green`, `purple`) defined in `ThemePalette.java`, each passing ≥ 4.5:1 contrast in both Light and Dark modes.
@@ -27,17 +29,17 @@
   - Always run strict lint verification: `javac -Xlint:all,-options,-deprecation -Werror` (must have 0 errors and 0 warnings).
 - **Mandatory Versioning & GitHub Release Policy:**
   - **Every code modification MUST bump the app version** (`android:versionCode` +1 and semantic `android:versionName`):
-    - **Minor modifications** (bug fixes, refactors, code cleanup, small adjustments): increment the patch number (e.g., `0.5.0` → `0.5.1`).
-    - **Major modifications** (significant new features or architectural changes): increment the minor/major number (e.g., `0.5.0` → `0.6.0`).
-    - Keep all version references synchronized before building: `AndroidManifest.xml` (`versionCode` & `versionName`), `SettingsController.java` (`APP_VERSION_BADGE`), `CHANGELOG.md`, and `NFILES_HANDOFF.md` (`build.sh` reads `versionName` automatically from `AndroidManifest.xml` and honors `ANDROID_SDK_ROOT`/`ANDROID_HOME`).
+    - **Minor modifications** (bug fixes, refactors, code cleanup, small adjustments): increment the patch number (e.g., `0.6.0` → `0.6.1`).
+    - **Major modifications** (significant new features or architectural changes): increment the minor/major number (e.g., `0.6.0` → `0.7.0`).
+    - Keep all version references synchronized before building: `AndroidManifest.xml` (`versionCode` & `versionName`), `UpdateController.CURRENT_VERSION`, `CHANGELOG.md`, and `NFILES_HANDOFF.md` (`build.sh` reads `versionName` automatically from `AndroidManifest.xml` and honors `ANDROID_SDK_ROOT`/`ANDROID_HOME`).
   - **GitHub (`nEzkerra/NFiles`) + GitHub Releases + GitHub Actions is the primary release flow:**
     - Commit source changes cleanly to GitHub (never commit `build/`, `*.keystore`, `*.jks`, `.signing.env`, or `*.apk`).
     - Never hardcode keystore passwords in Git. Release signing secrets (`NFILES_KEYSTORE_B64`, `NFILES_KEY_ALIAS`, `NFILES_KEYSTORE_PASS`, `NFILES_KEY_PASS`) are stored encrypted in GitHub Actions Secrets, with a backup in the private Google Drive `NFiles-Signing` folder.
-    - To publish a release, create the GitHub Release (`gh release create vX.Y.Z ...` without binary upload from VM): `.github/workflows/release.yml` automatically builds, runs strict `javac -Werror` lint, verifies strictly 3 storage permissions, signs v3 with `nfiles.keystore`, and attaches `NFiles-vX.Y.Z-native.apk` using `GITHUB_TOKEN`.
+    - To publish a release, create the GitHub Release (`gh release create vX.Y.Z ...` without binary upload from VM): `.github/workflows/release.yml` automatically builds, runs strict `javac -Werror` lint, verifies strictly the 5 declared permissions, signs v3 with `nfiles.keystore`, and attaches `NFiles-vX.Y.Z-native.apk` using `GITHUB_TOKEN`.
 
 ---
 
-## 2. Implemented Feature Set (Up to `v0.5.0`)
+## 2. Implemented Feature Set (Up to `v0.6.0`)
 
 1. **Main File Explorer (`MainActivity.java`, `ExplorerAdapter.java`, `FileRepository.java`):**
    - Multi-volume switcher pills (`INT`, `SD`, `USB` / OTG) with live storage usage.
@@ -72,8 +74,11 @@
    - Interactive Canvas pie chart shaded with 6 tonal variants of the active accent color + full largest-to-smallest file list with Quick Peek & `Ir a ubicación`.
 8. **Full Offline Multilingual Engine (`AppStrings.java`) & Language Pop-up:**
    - **`Sistema` (`AUTO`)** auto-detection via `LocaleList.getDefault()` (fallback `en`) + live `onConfigurationChanged` (`locale|layoutDirection`) handling.
-   - **9 complete languages (211 symmetric keys each):** `es`, `en`, `pt`, `fr`, `de`, `uk`, `zh`, `ja`, `ko`.
+   - **9 complete languages (226 symmetric keys each):** `es`, `en`, `pt`, `fr`, `de`, `uk`, `zh`, `ja`, `ko`.
    - Automatic Serif fallback on non-Latin scripts (`uk`, `zh`, `ja`, `ko`) with `DotMatrix ⊘` lock.
+9. **Native GitHub Releases Auto-Updater (`UpdateController.java`):**
+   - Silent background check on startup (6 h cache) showing ONLY guided accent + white-arrow badges on Quick Settings button and above the `Ajustes` button (zero startup toast).
+   - Manual check card in Extended Settings (`Buscar actualizaciones`), Quick-Peek-style release modal, immediate DotMatrix 2×16 + 5×5 download progress, and standard Android APK installer hand-off (`NFilesProvider` + `REQUEST_INSTALL_PACKAGES`).
 
 ---
 
@@ -86,9 +91,9 @@
 │   └── workflows/
 │       └── release.yml          # Automated APK build, lint/perm/v3 gates & Release upload
 ├── .gitignore                   # Excludes build/, *.keystore, *.jks, .signing.env, *.apk
-├── AndroidManifest.xml          # package="com.nfiles.app", label="NFiles", v0.5.0 (code 11), singleTop
+├── AndroidManifest.xml          # package="com.nfiles.app", label="NFiles", v0.6.0 (code 12), singleTop
 ├── build.sh                     # Offline SDK 35 build & v3 signing script (env/.signing.env + debug fallback)
-├── CHANGELOG.md                 # Full release history (v0.4.0 – v0.5.0)
+├── CHANGELOG.md                 # Full release history (v0.4.0 – v0.6.0)
 ├── NFILES_HANDOFF.md            # This handoff document
 ├── README.md                    # GitHub project overview & build instructions
 ├── res/
@@ -97,13 +102,14 @@
 │   └── values/styles.xml        # Theme.NFiles (DeviceDefault.NoActionBar)
 └── src/com/nfiles/app/
     ├── MainActivity.java              # Slim Activity coordinator: lifecycle, insets, navigation, selection & clipboard state
-    ├── UiKit.java                     # Shared native UI builders, title binding, volume lookup, 120 Hz animators
+    ├── UiKit.java                     # Shared native UI builders, title binding, update badges, volume lookup & animators
+    ├── UpdateController.java          # GitHub Releases auto-updater, Quick-Peek update modal, APK download & installer launch
     ├── QuickPeekController.java       # Quick Peek Pro modal, SHA-256/MD5 calculator, launcher shortcuts & fullscreen zoom
     ├── TransferOverlayController.java # Dot-matrix progress sheet, conflict resolution modal & cancellable op lifecycle
-    ├── SettingsController.java        # Extended Settings sub-screen (theme, font, accent, bg) & Language Picker pop-up
+    ├── SettingsController.java        # Extended Settings sub-screen (theme, font, accent, bg, updates) & Language Picker pop-up
     ├── QuickPanelsController.java     # Quick Settings (right) & Favorites (left) top-bar bubble overlays
     ├── FabAndModalsController.java    # Floating "+" / "Pegar" FAB, 3 speed-dial bubbles, clipboard paste & file modals
-    ├── AppStrings.java                # 9-language + System offline i18n engine (211 symmetric keys)
+    ├── AppStrings.java                # 9-language + System offline i18n engine (226 symmetric keys)
     ├── ThemePalette.java              # Light/Dark/AMOLED/DotGrid tokens, 5 WCAG AA accents, Prefs ("nfiles_prefs")
     ├── ExplorerAdapter.java           # 120 Hz ViewHolder ListView adapter (Header, Hero, Cats, Crumbs, List/Grid)
     ├── StorageAdapter.java            # 120 Hz Storage Breakdown adapter (Pie + sorted file list)

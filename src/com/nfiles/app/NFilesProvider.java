@@ -85,6 +85,7 @@ public class NFilesProvider extends ContentProvider {
         int dot = name.lastIndexOf('.');
         if (dot >= 0 && dot < name.length() - 1) {
             String ext = name.substring(dot + 1).toLowerCase(Locale.ROOT);
+            if ("apk".equals(ext)) return "application/vnd.android.package-archive";
             String mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
             if (mime != null) return mime;
         }

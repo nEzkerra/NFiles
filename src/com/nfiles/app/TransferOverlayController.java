@@ -276,6 +276,10 @@ final class TransferOverlayController {
     }
 
     AtomicBoolean beginCancellableOp() {
+        return beginCancellableOp(false);
+    }
+
+    AtomicBoolean beginCancellableOp(boolean showImmediately) {
         AtomicBoolean flag = new AtomicBoolean(false);
         activeOpCancelFlag = flag;
         activeOpRunning = true;
@@ -291,14 +295,19 @@ final class TransferOverlayController {
 
         if (pendingProgressShowRunnable != null) {
             mainHandler.removeCallbacks(pendingProgressShowRunnable);
+            pendingProgressShowRunnable = null;
         }
-        // Smart 350ms threshold so instant <350ms ops finish cleanly without flashing a modal
-        pendingProgressShowRunnable = () -> {
-            if (activeOpRunning && !conflictOpen) {
-                showProgressOverlay();
-            }
-        };
-        mainHandler.postDelayed(pendingProgressShowRunnable, 350L);
+        if (showImmediately) {
+            showProgressOverlay();
+        } else {
+            // Smart 350ms threshold so instant <350ms ops finish cleanly without flashing a modal
+            pendingProgressShowRunnable = () -> {
+                if (activeOpRunning && !conflictOpen) {
+                    showProgressOverlay();
+                }
+            };
+            mainHandler.postDelayed(pendingProgressShowRunnable, 350L);
+        }
         return flag;
     }
 

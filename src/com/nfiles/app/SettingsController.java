@@ -41,9 +41,14 @@ final class SettingsController {
         void onSettingsClosed();
         void onHideKeyboard();
         void onSyncBackgroundBlur();
+        boolean isUpdateAvailable();
+        boolean isUpdateChecking();
+        boolean isUpdateUpToDate();
+        String getAvailableUpdateTag();
+        void onCheckUpdates();
     }
 
-    private static final String APP_VERSION_BADGE = "NFILES · v0.5.0 NATIVE";
+    private static final String APP_VERSION_BADGE = "NFILES · v" + UpdateController.CURRENT_VERSION + " NATIVE";
 
     private final Context ctx;
     private final ThemePalette theme;
@@ -85,6 +90,13 @@ final class SettingsController {
     private TextView sBgSubTv;
     private final Map<String, LinearLayout> bgButtons = new HashMap<>();
     private TextView amoledLockHint;
+    private LinearLayout settingsUpdateCard;
+    private FrameLayout updateIconCircle;
+    private ImageView updateIconIv;
+    private TextView sUpdateTitleTv;
+    private TextView sUpdateSubTv;
+    private TextView updateRowBadge;
+    private ImageView sUpdateChevron;
 
     private FrameLayout langOverlay;
     private LinearLayout langPanel;
@@ -129,7 +141,12 @@ final class SettingsController {
         g2Lp.bottomMargin = dp(14);
         settingsStack.addView(buildAccentCard(), g2Lp);
 
-        settingsStack.addView(buildBackgroundCard());
+        LinearLayout.LayoutParams g3Lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        g3Lp.bottomMargin = dp(14);
+        settingsStack.addView(buildBackgroundCard(), g3Lp);
+
+        settingsStack.addView(buildUpdatesCard());
 
         rootContainer.addView(settingsScreen, UiKit.matchParent());
     }
@@ -396,6 +413,50 @@ final class SettingsController {
         return settingsGroup3;
     }
 
+    private LinearLayout buildUpdatesCard() {
+        settingsUpdateCard = new LinearLayout(ctx);
+        settingsUpdateCard.setOrientation(LinearLayout.HORIZONTAL);
+        settingsUpdateCard.setGravity(Gravity.CENTER_VERTICAL);
+        settingsUpdateCard.setPadding(dp(16), dp(14), dp(14), dp(14));
+        settingsUpdateCard.setOnClickListener(v -> host.onCheckUpdates());
+
+        updateIconCircle = new FrameLayout(ctx);
+        updateIconIv = new ImageView(ctx);
+        updateIconCircle.addView(updateIconIv, new FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER));
+        LinearLayout.LayoutParams uicLp = new LinearLayout.LayoutParams(dp(40), dp(40));
+        uicLp.rightMargin = dp(12);
+        settingsUpdateCard.addView(updateIconCircle, uicLp);
+
+        LinearLayout textCol = new LinearLayout(ctx);
+        textCol.setOrientation(LinearLayout.VERTICAL);
+        sUpdateTitleTv = new TextView(ctx);
+        sUpdateTitleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+        sUpdateTitleTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        textCol.addView(sUpdateTitleTv);
+
+        sUpdateSubTv = new TextView(ctx);
+        sUpdateSubTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        sUpdateSubTv.setSingleLine(true);
+        sUpdateSubTv.setEllipsize(TextUtils.TruncateAt.END);
+        textCol.addView(sUpdateSubTv);
+        LinearLayout.LayoutParams tcLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        tcLp.rightMargin = dp(8);
+        settingsUpdateCard.addView(textCol, tcLp);
+
+        updateRowBadge = new TextView(ctx);
+        updateRowBadge.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        updateRowBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
+        updateRowBadge.setPadding(dp(10), dp(5), dp(10), dp(5));
+        LinearLayout.LayoutParams urbLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        urbLp.rightMargin = dp(6);
+        settingsUpdateCard.addView(updateRowBadge, urbLp);
+
+        sUpdateChevron = new ImageView(ctx);
+        settingsUpdateCard.addView(sUpdateChevron, new LinearLayout.LayoutParams(dp(16), dp(16)));
+        return settingsUpdateCard;
+    }
+
     void buildLanguagePopup(FrameLayout rootContainer) {
         langOverlay = new FrameLayout(ctx);
         langOverlay.setVisibility(View.GONE);
@@ -559,6 +620,51 @@ final class SettingsController {
         amoledLockHint.setText(strings.get("amoled_dark_only"));
         amoledLockHint.setTextColor(theme.muted);
         amoledLockHint.setVisibility(theme.dark ? View.GONE : View.VISIBLE);
+        syncUpdateCard();
+    }
+
+    void syncUpdateCard() {
+        settingsUpdateCard.setBackground(ThemePalette.rippleMask(
+                ThemePalette.rounded(theme.surface, dp(26), dp(1), theme.border), theme.ripple, dp(26)));
+        sUpdateTitleTv.setText(strings.get("update_title"));
+        sUpdateTitleTv.setTextColor(theme.text);
+        sUpdateChevron.setImageDrawable(NFilesIcons.of(ctx, NFilesIcons.CHEVRON_RIGHT, theme.muted, 15f));
+
+        if (host.isUpdateChecking()) {
+            updateIconCircle.setBackground(ThemePalette.oval(theme.surface2, 0, 0));
+            updateIconIv.setImageDrawable(NFilesIcons.of(ctx, NFilesIcons.DOWNLOAD, theme.text, 18f));
+            sUpdateSubTv.setText(strings.get("update_sub_checking"));
+            sUpdateSubTv.setTextColor(theme.muted);
+            updateRowBadge.setText(strings.get("update_checking_badge"));
+            updateRowBadge.setTextColor(theme.muted);
+            updateRowBadge.setBackground(ThemePalette.rounded(theme.surface2, dp(99), 0, 0));
+        } else if (host.isUpdateAvailable()) {
+            String tag = host.getAvailableUpdateTag();
+            updateIconCircle.setBackground(ThemePalette.oval(theme.accent, 0, 0));
+            updateIconIv.setImageDrawable(NFilesIcons.of(ctx, NFilesIcons.DOWNLOAD, Color.WHITE, 18f));
+            sUpdateSubTv.setText(strings.fmt("update_sub_available", tag));
+            sUpdateSubTv.setTextColor(theme.accentText);
+            updateRowBadge.setText(tag);
+            updateRowBadge.setTextColor(theme.accentOn);
+            updateRowBadge.setBackground(ThemePalette.rounded(theme.accent, dp(99), 0, 0));
+        } else if (host.isUpdateUpToDate()) {
+            updateIconCircle.setBackground(ThemePalette.oval(theme.surface2, 0, 0));
+            updateIconIv.setImageDrawable(NFilesIcons.of(ctx, NFilesIcons.DOWNLOAD, theme.text, 18f));
+            sUpdateSubTv.setText(strings.get("update_none_available"));
+            sUpdateSubTv.setTextColor(theme.muted);
+            updateRowBadge.setText(strings.get("update_up_to_date_badge"));
+            updateRowBadge.setTextColor(theme.text);
+            updateRowBadge.setBackground(ThemePalette.rounded(theme.surface2, dp(99), 0, 0));
+        } else {
+            String curTag = "v" + UpdateController.CURRENT_VERSION;
+            updateIconCircle.setBackground(ThemePalette.oval(theme.surface2, 0, 0));
+            updateIconIv.setImageDrawable(NFilesIcons.of(ctx, NFilesIcons.DOWNLOAD, theme.text, 18f));
+            sUpdateSubTv.setText(strings.fmt("update_sub_default", curTag));
+            sUpdateSubTv.setTextColor(theme.muted);
+            updateRowBadge.setText(curTag);
+            updateRowBadge.setTextColor(theme.text);
+            updateRowBadge.setBackground(ThemePalette.rounded(theme.surface2, dp(99), 0, 0));
+        }
     }
 
     private void rebuildAccentSwatches(String accentKey) {

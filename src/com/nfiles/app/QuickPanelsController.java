@@ -43,6 +43,7 @@ final class QuickPanelsController {
         void onRemoveFavorite(String path);
         void onHideKeyboard();
         void onSyncBackgroundBlur();
+        boolean isUpdateAvailable();
     }
 
     private final Context ctx;
@@ -76,6 +77,7 @@ final class QuickPanelsController {
     private ImageView qsSettingsIcon;
     private TextView qsSettingsLabel;
     private ImageView qsSettingsChevron;
+    private ImageView qsSettingsUpdateBadge;
 
     private FrameLayout favOverlay;
     private LinearLayout favPanel;
@@ -107,6 +109,8 @@ final class QuickPanelsController {
         qsPanel.setPadding(dp(14), dp(14), dp(14), dp(14));
         qsPanel.setElevation(dp(14));
         qsPanel.setClickable(true);
+        qsPanel.setClipChildren(false);
+        qsPanel.setClipToPadding(false);
 
         LinearLayout hdr = new LinearLayout(ctx);
         hdr.setOrientation(LinearLayout.HORIZONTAL);
@@ -224,6 +228,10 @@ final class QuickPanelsController {
         sbLp.bottomMargin = dp(10);
         qsPanel.addView(qsSortBox, sbLp);
 
+        FrameLayout qsSettingsWrap = new FrameLayout(ctx);
+        qsSettingsWrap.setClipChildren(false);
+        qsSettingsWrap.setClipToPadding(false);
+
         qsSettingsBtn = new LinearLayout(ctx);
         qsSettingsBtn.setOrientation(LinearLayout.HORIZONTAL);
         qsSettingsBtn.setGravity(Gravity.CENTER_VERTICAL);
@@ -244,7 +252,16 @@ final class QuickPanelsController {
         qsSettingsChevron.setAlpha(0.55f);
         qsSettingsBtn.addView(qsSettingsChevron, new LinearLayout.LayoutParams(dp(15), dp(15)));
 
-        qsPanel.addView(qsSettingsBtn, new LinearLayout.LayoutParams(
+        qsSettingsWrap.addView(qsSettingsBtn, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        qsSettingsUpdateBadge = UiKit.createUpdateBadge(ctx);
+        FrameLayout.LayoutParams badgeLp = new FrameLayout.LayoutParams(dp(20), dp(20), Gravity.TOP | Gravity.END);
+        badgeLp.topMargin = -dp(6);
+        badgeLp.rightMargin = dp(10);
+        qsSettingsWrap.addView(qsSettingsUpdateBadge, badgeLp);
+
+        qsPanel.addView(qsSettingsWrap, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         FrameLayout.LayoutParams panelLp = new FrameLayout.LayoutParams(
@@ -372,6 +389,12 @@ final class QuickPanelsController {
         qsSettingsLabel.setText(strings.get("settings_btn"));
         qsSettingsLabel.setTextColor(theme.text);
         qsSettingsChevron.setImageDrawable(NFilesIcons.of(ctx, NFilesIcons.CHEVRON_RIGHT, theme.text, 15f));
+        syncUpdateBadge(false);
+    }
+
+    void syncUpdateBadge(boolean animatePop) {
+        UiKit.bindUpdateBadge(
+                ctx, qsSettingsUpdateBadge, theme, theme.surface, host.isUpdateAvailable(), animatePop);
     }
 
     boolean isQsOpen() {

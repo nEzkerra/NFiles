@@ -322,5 +322,38 @@ public final class ThemePalette {
         public void setFavoritePaths(Set<String> paths) {
             sp.edit().putStringSet("favoritePathsSet", new HashSet<>(paths)).apply();
         }
+
+        public long getLastUpdateCheckMs() { return sp.getLong("lastUpdateCheckMs", 0L); }
+        public void setLastUpdateCheckMs(long v) { sp.edit().putLong("lastUpdateCheckMs", v).apply(); }
+
+        public String getCachedUpdateTag() { return sp.getString("cachedUpdateTag", ""); }
+        public String getCachedUpdateVersion() { return sp.getString("cachedUpdateVersion", ""); }
+        public String getCachedUpdateNotes() { return sp.getString("cachedUpdateNotes", ""); }
+        public String getCachedUpdateApkUrl() { return sp.getString("cachedUpdateApkUrl", ""); }
+        public String getCachedUpdateApkName() { return sp.getString("cachedUpdateApkName", ""); }
+        public long getCachedUpdateApkSize() { return sp.getLong("cachedUpdateApkSize", 0L); }
+
+        public void saveCachedUpdate(String tag, String version, String notes,
+                                     String apkUrl, String apkName, long apkSize) {
+            sp.edit()
+                    .putString("cachedUpdateTag", tag != null ? tag : "")
+                    .putString("cachedUpdateVersion", version != null ? version : "")
+                    .putString("cachedUpdateNotes", notes != null ? notes : "")
+                    .putString("cachedUpdateApkUrl", apkUrl != null ? apkUrl : "")
+                    .putString("cachedUpdateApkName", apkName != null ? apkName : "")
+                    .putLong("cachedUpdateApkSize", Math.max(0L, apkSize))
+                    .apply();
+        }
+
+        public void clearCachedUpdate() {
+            sp.edit()
+                    .remove("cachedUpdateTag")
+                    .remove("cachedUpdateVersion")
+                    .remove("cachedUpdateNotes")
+                    .remove("cachedUpdateApkUrl")
+                    .remove("cachedUpdateApkName")
+                    .remove("cachedUpdateApkSize")
+                    .apply();
+        }
     }
 }

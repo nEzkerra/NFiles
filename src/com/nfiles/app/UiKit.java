@@ -70,6 +70,43 @@ final class UiKit {
         return closeBtn;
     }
 
+    static ImageView createUpdateBadge(Context ctx) {
+        ImageView badge = new ImageView(ctx);
+        badge.setScaleType(ImageView.ScaleType.CENTER);
+        badge.setVisibility(View.GONE);
+        badge.setClickable(false);
+        return badge;
+    }
+
+    static void bindUpdateBadge(Context ctx, ImageView badge, ThemePalette theme, int cutoutBorderColor,
+                                boolean visible, boolean animatePop) {
+        if (badge == null) return;
+        badge.setBackground(ThemePalette.oval(theme.accent, ThemePalette.dp(ctx, 2), cutoutBorderColor));
+        badge.setImageDrawable(NFilesIcons.of(ctx, NFilesIcons.ARROW_DOWN, Color.WHITE, 9.5f));
+        if (!visible) {
+            badge.animate().cancel();
+            badge.setVisibility(View.GONE);
+            return;
+        }
+        boolean wasHidden = badge.getVisibility() != View.VISIBLE;
+        badge.setVisibility(View.VISIBLE);
+        if (wasHidden && animatePop) {
+            badge.animate().cancel();
+            badge.setScaleX(0.25f);
+            badge.setScaleY(0.25f);
+            badge.setAlpha(0f);
+            badge.animate()
+                    .scaleX(1f).scaleY(1f).alpha(1f)
+                    .setDuration(240L)
+                    .setInterpolator(QS_SPRING)
+                    .start();
+        } else {
+            badge.setScaleX(1f);
+            badge.setScaleY(1f);
+            badge.setAlpha(1f);
+        }
+    }
+
     static LinearLayout createSimpleModalHeader(Context ctx, ThemePalette theme, String title, Runnable onClose) {
         LinearLayout hdr = new LinearLayout(ctx);
         hdr.setOrientation(LinearLayout.HORIZONTAL);

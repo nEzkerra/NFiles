@@ -77,6 +77,7 @@ public class MainActivity extends Activity {
     private SettingsController settingsCtrl;
     private QuickPanelsController quickPanels;
     private FabAndModalsController fabModalsCtrl;
+    private UpdateController updateCtrl;
 
     // Insets (px)
     private int safeTopPx;
@@ -138,6 +139,7 @@ public class MainActivity extends Activity {
     private EditText searchInput;
     private ImageView clearSearchBtn;
     private ImageView qsBtn;
+    private ImageView qsUpdateBadge;
     private ListView explorerList;
     private ExplorerAdapter explorerAdapter;
 
@@ -192,6 +194,7 @@ public class MainActivity extends Activity {
         buildUi();
         applyThemeToAllViews();
         captureShortcutIntent(getIntent());
+        updateCtrl.checkOnStartupSilent();
     }
 
     private void initControllers() {
@@ -252,6 +255,11 @@ public class MainActivity extends Activity {
             }
             @Override public void onHideKeyboard() { MainActivity.this.hideKeyboard(); }
             @Override public void onSyncBackgroundBlur() { MainActivity.this.syncBackgroundBlur(); }
+            @Override public boolean isUpdateAvailable() { return updateCtrl != null && updateCtrl.hasAvailableUpdate(); }
+            @Override public boolean isUpdateChecking() { return updateCtrl != null && updateCtrl.isChecking(); }
+            @Override public boolean isUpdateUpToDate() { return updateCtrl != null && updateCtrl.isLastCheckUpToDate(); }
+            @Override public String getAvailableUpdateTag() { return updateCtrl != null ? updateCtrl.getAvailableTag() : ""; }
+            @Override public void onCheckUpdates() { if (updateCtrl != null) updateCtrl.checkManually(modalCard); }
         });
 
         quickPanels = new QuickPanelsController(this, theme, strings, repo, new QuickPanelsController.Host() {
@@ -283,6 +291,20 @@ public class MainActivity extends Activity {
             }
             @Override public void onHideKeyboard() { MainActivity.this.hideKeyboard(); }
             @Override public void onSyncBackgroundBlur() { MainActivity.this.syncBackgroundBlur(); }
+            @Override public boolean isUpdateAvailable() { return updateCtrl != null && updateCtrl.hasAvailableUpdate(); }
+        });
+
+        updateCtrl = new UpdateController(this, theme, strings, prefs, mainHandler, new UpdateController.Host() {
+            @Override public void onUpdateStateChanged(boolean newlyDiscovered) {
+                syncUpdateIndicators(newlyDiscovered);
+            }
+            @Override public void showModalContent() { MainActivity.this.showModalContent(); }
+            @Override public void closeModal() { MainActivity.this.closeModal(); }
+            @Override public void showToast(String msg) { MainActivity.this.showToast(msg); }
+            @Override public AtomicBoolean beginImmediateProgressOp() { return transferCtrl.beginCancellableOp(true); }
+            @Override public FileRepository.OperationListener getOperationListener() {
+                return transferCtrl.getOperationListener();
+            }
         });
 
         fabModalsCtrl = new FabAndModalsController(this, theme, strings, repo, new FabAndModalsController.Host() {
@@ -357,6 +379,7 @@ public class MainActivity extends Activity {
         super.onDestroy();
         if (quickPeekCtrl != null) quickPeekCtrl.cancelActiveHash();
         if (transferCtrl != null) transferCtrl.onDestroy();
+        if (updateCtrl != null) updateCtrl.shutdown();
         if (repo != null) repo.shutdown();
         if (thumbLoader != null) thumbLoader.shutdown();
     }
@@ -365,6 +388,7 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         updatePermissionState(hasStoragePermission());
+        if (updateCtrl != null) updateCtrl.onResume();
     }
 
     @Override
@@ -519,6 +543,8 @@ public class MainActivity extends Activity {
         topBar = new LinearLayout(this);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
+        topBar.setClipChildren(false);
+        topBar.setClipToPadding(false);
         explorerColumn.addView(topBar, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -588,10 +614,22 @@ public class MainActivity extends Activity {
         clearSearchBtn.setOnClickListener(v -> clearSearch());
         searchPill.addView(clearSearchBtn, new LinearLayout.LayoutParams(dp(30), dp(30)));
 
+        FrameLayout qsBtnWrap = new FrameLayout(this);
+        qsBtnWrap.setClipChildren(false);
+        qsBtnWrap.setClipToPadding(false);
+
         qsBtn = new ImageView(this);
         qsBtn.setScaleType(ImageView.ScaleType.CENTER);
         qsBtn.setOnClickListener(v -> quickPanels.openQS());
-        topBar.addView(qsBtn, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        qsBtnWrap.addView(qsBtn, new FrameLayout.LayoutParams(dp(44), dp(44)));
+
+        qsUpdateBadge = UiKit.createUpdateBadge(this);
+        FrameLayout.LayoutParams qsBadgeLp = new FrameLayout.LayoutParams(dp(19), dp(19), Gravity.TOP | Gravity.END);
+        qsBadgeLp.topMargin = -dp(2);
+        qsBadgeLp.rightMargin = -dp(2);
+        qsBtnWrap.addView(qsUpdateBadge, qsBadgeLp);
+
+        topBar.addView(qsBtnWrap, new LinearLayout.LayoutParams(dp(44), dp(44)));
 
         // Main Recycled 120 Hz Explorer ListView
         explorerList = new ListView(this);
@@ -947,6 +985,7 @@ public class MainActivity extends Activity {
         transferCtrl.applyTheme();
         quickPeekCtrl.applyTheme();
         settingsCtrl.applyTheme();
+        syncUpdateIndicators(false);
 
         modalOverlay.setBackgroundColor(theme.scrim);
         modalCard.setBackground(ThemePalette.rounded(theme.surface, dp(28), dp(1), theme.border));
@@ -972,6 +1011,13 @@ public class MainActivity extends Activity {
         if (storageOpen) {
             storageAdapter.update(activeVolume, storageLoading, storageReport, activePieIndex, false);
         }
+    }
+
+    private void syncUpdateIndicators(boolean animatePop) {
+        boolean available = updateCtrl != null && updateCtrl.hasAvailableUpdate();
+        UiKit.bindUpdateBadge(this, qsUpdateBadge, theme, theme.bg, available, animatePop);
+        if (quickPanels != null) quickPanels.syncUpdateBadge(animatePop);
+        if (settingsCtrl != null) settingsCtrl.syncUpdateCard();
     }
 
     // ============================================================

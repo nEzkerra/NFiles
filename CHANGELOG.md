@@ -1,5 +1,26 @@
 # Changelog — NFiles (`com.nfiles.app`)
 
+## [v0.6.0] (`versionCode 12`) — 2026-12-09
+
+### Nuevas características — Auto-Updater nativo integrado
+- **Comprobación silenciosa al arrancar y búsqueda manual bajo demanda:**
+  - Al abrir la aplicación, consulta silenciosamente en segundo plano la última release pública en GitHub (`nEzkerra/NFiles` con caché de 6 horas) sin mostrar mensajes intrusivos si hay actualización disponible.
+  - Nueva tarjeta **`Buscar actualizaciones`** en *Ajustes Avanzados* que consulta GitHub Releases en tiempo real:
+    - Si ya estás al día, muestra el mensaje informativo **"No hay actualizaciones disponibles"**.
+    - Si hay una versión más reciente, abre un modal estilo *Quick Peek* con las novedades, tamaño de descarga y acciones **Actualizar** / **Cancelar**.
+- **Burbujas guía minimalistas en el color de énfasis:**
+  - Cuando existe una actualización disponible, aparece automáticamente una pequeña burbuja circular con el **color de énfasis activo** y una **flecha blanca hacia abajo (`↓`)** sobre el botón de *Ajustes Rápidos* y encima del botón **`Ajustes`** dentro del panel desplegable.
+- **Descarga nativa DotMatrix 2×16 e instalación directa:**
+  - Al pulsar **Actualizar**, la descarga del `.apk` se muestra al instante en el panel nativo de progreso (**matriz DotMatrix 2×16 + porcentaje 5×5 + velocidad, bytes y ETA** con cancelación segura).
+  - Al llegar al 100%, lanza directamente el instalador del sistema de Android (`NFilesProvider` + `REQUEST_INSTALL_PACKAGES`) respetando todos tus datos actuales.
+
+### Permisos, localización y repositorio abierto
+- Añadidos únicamente los permisos estrictamente necesarios **`INTERNET`** y **`REQUEST_INSTALL_PACKAGES`** junto a los 3 permisos mínimos de almacenamiento (cero trackers, cero analíticas, cero publicidad).
+- Añadidas **15 nuevas claves** y actualizado `perm_badge` en los **9 idiomas** (`AppStrings.java`), alcanzando **226 claves simétricas verificadas** en cada idioma.
+- Publicado el repositorio **`nEzkerra/NFiles`** en abierto con compilación, lint estricto (`javac -Werror`), verificación de permisos y firma **APK Signature Scheme v3** automáticas en GitHub Actions.
+
+---
+
 ## [v0.5.0] (`versionCode 11`) — 2026-12-09
 
 ### Rebranding completo y migración a GitHub

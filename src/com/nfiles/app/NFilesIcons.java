@@ -44,6 +44,8 @@ public final class NFilesIcons {
     public static final int EXPAND = 26;
     public static final int THREE_DOTS = 27;
     public static final int PIN_SHORTCUT = 28;
+    public static final int DOWNLOAD = 29;
+    public static final int ARROW_DOWN = 30;
 
     private NFilesIcons() {}
 
@@ -362,6 +364,31 @@ public final class NFilesIcons {
                     path.lineTo(3.5f, 7.7f);
                     path.quadTo(3.5f, 6f, 5.2f, 6f);
                     path.lineTo(10.8f, 6f);
+                    c.drawPath(path, stroke);
+                    break;
+                case DOWNLOAD:
+                    // Downward arrow above minimal tray line
+                    c.drawLine(12f, 4f, 12f, 15.5f, stroke);
+                    path.moveTo(7.5f, 11f);
+                    path.lineTo(12f, 15.8f);
+                    path.lineTo(16.5f, 11f);
+                    c.drawPath(path, stroke);
+                    path.reset();
+                    path.moveTo(5f, 16.8f);
+                    path.lineTo(5f, 18.8f);
+                    path.quadTo(5f, 20f, 6.2f, 20f);
+                    path.lineTo(17.8f, 20f);
+                    path.quadTo(19f, 20f, 19f, 18.8f);
+                    path.lineTo(19f, 16.8f);
+                    c.drawPath(path, stroke);
+                    break;
+                case ARROW_DOWN:
+                    // Crisp downward arrow for guided update badge
+                    stroke.setStrokeWidth(2.65f);
+                    c.drawLine(12f, 4.5f, 12f, 18.5f, stroke);
+                    path.moveTo(6.5f, 13f);
+                    path.lineTo(12f, 18.8f);
+                    path.lineTo(17.5f, 13f);
                     c.drawPath(path, stroke);
                     break;
                 default:

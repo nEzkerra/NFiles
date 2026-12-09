@@ -150,7 +150,7 @@ public final class AppStrings {
     }
 
     private static Map<String, String> m() {
-        return new HashMap<>(256);
+        return new HashMap<>(384);
     }
 
     // ============================================================
@@ -271,7 +271,7 @@ public final class AppStrings {
         s.put("delete_single_desc", "El espacio se liberará de forma inmediata.");
         s.put("confirm_delete", "Eliminar");
         s.put("perm_desc", "Para explorar tus carpetas, analizar el espacio ocupado y comprimir/extraer archivos ZIP, la aplicación solo necesita acceso a tus archivos.");
-        s.put("perm_badge", "SIN PERMISOS INNECESARIOS · NO SOLICITA CÁMARA, CONTACTOS, UBICACIÓN NI INTERNET");
+        s.put("perm_badge", "SOLO ARCHIVOS Y ACTUALIZACIONES · SIN CÁMARA, CONTACTOS, UBICACIÓN NI MICRÓFONO");
         s.put("perm_cta", "Conceder acceso a archivos");
         s.put("vol_internal", "Almacenamiento interno");
         s.put("vol_sd", "Tarjeta SD");
@@ -358,6 +358,21 @@ public final class AppStrings {
         s.put("pin_shortcut_desc", "Anclar carpeta al inicio");
         s.put("pin_shortcut_sent", "Acceso directo enviado al launcher");
         s.put("pin_shortcut_unsupported", "Tu launcher no permite accesos directos anclados");
+        s.put("update_title", "Buscar actualizaciones");
+        s.put("update_sub_default", "Versión actual: %s · Pulsa para comprobar");
+        s.put("update_sub_available", "Nueva versión %s disponible");
+        s.put("update_sub_checking", "Buscando en GitHub Releases...");
+        s.put("update_none_available", "No hay actualizaciones disponibles");
+        s.put("update_up_to_date_badge", "AL DÍA");
+        s.put("update_checking_badge", "BUSCANDO");
+        s.put("update_available_tag", "ACTUALIZACIÓN DISPONIBLE");
+        s.put("update_whats_new", "NOVEDADES");
+        s.put("update_default_notes", "Mejoras de rendimiento, estabilidad y correcciones generales.");
+        s.put("update_btn_update", "Actualizar");
+        s.put("update_downloading_tag", "DESCARGANDO ACTUALIZACIÓN");
+        s.put("update_check_error", "No se pudo comprobar si hay actualizaciones");
+        s.put("update_download_error", "Error al descargar la actualización");
+        s.put("update_allow_install_hint", "Activa «Permitir desde esta fuente» para instalar la actualización");
         TABLES.put("es", s);
     }
 
@@ -479,7 +494,7 @@ public final class AppStrings {
         s.put("delete_single_desc", "Storage space will be freed immediately.");
         s.put("confirm_delete", "Delete");
         s.put("perm_desc", "To browse folders, analyze storage usage, and compress/extract ZIP files, this app only needs access to your files.");
-        s.put("perm_badge", "NO UNNECESSARY PERMISSIONS · NO CAMERA, CONTACTS, LOCATION OR INTERNET");
+        s.put("perm_badge", "STORAGE & UPDATES ONLY · NO CAMERA, CONTACTS, LOCATION OR MICROPHONE");
         s.put("perm_cta", "Grant file access");
         s.put("vol_internal", "Internal storage");
         s.put("vol_sd", "SD Card");
@@ -566,6 +581,21 @@ public final class AppStrings {
         s.put("pin_shortcut_desc", "Pin folder to Home");
         s.put("pin_shortcut_sent", "Shortcut sent to launcher");
         s.put("pin_shortcut_unsupported", "Your launcher does not support pinned shortcuts");
+        s.put("update_title", "Check for updates");
+        s.put("update_sub_default", "Current version: %s · Tap to check");
+        s.put("update_sub_available", "New version %s available");
+        s.put("update_sub_checking", "Checking GitHub Releases...");
+        s.put("update_none_available", "No updates available");
+        s.put("update_up_to_date_badge", "UP TO DATE");
+        s.put("update_checking_badge", "CHECKING");
+        s.put("update_available_tag", "UPDATE AVAILABLE");
+        s.put("update_whats_new", "WHAT'S NEW");
+        s.put("update_default_notes", "Performance, stability improvements and general fixes.");
+        s.put("update_btn_update", "Update");
+        s.put("update_downloading_tag", "DOWNLOADING UPDATE");
+        s.put("update_check_error", "Could not check for updates");
+        s.put("update_download_error", "Failed to download update");
+        s.put("update_allow_install_hint", "Enable \"Allow from this source\" to install the update");
         TABLES.put("en", s);
     }
 
@@ -687,7 +717,7 @@ public final class AppStrings {
         s.put("delete_single_desc", "O espaço será libertado imediatamente.");
         s.put("confirm_delete", "Apagar");
         s.put("perm_desc", "Para explorar pastas, analisar o espaço ocupado e comprimir/extrair ficheiros ZIP, a aplicação só precisa de acesso aos teus ficheiros.");
-        s.put("perm_badge", "SEM PERMISSÕES DESNECESSÁRIAS · SEM CÂMARA, CONTACTOS, LOCALIZAÇÃO OU INTERNET");
+        s.put("perm_badge", "APENAS FICHEIROS E ATUALIZAÇÕES · SEM CÂMARA, CONTACTOS, LOCALIZAÇÃO OU MICROFONE");
         s.put("perm_cta", "Conceder acesso a ficheiros");
         s.put("vol_internal", "Armazenamento interno");
         s.put("vol_sd", "Cartão SD");
@@ -774,6 +804,21 @@ public final class AppStrings {
         s.put("pin_shortcut_desc", "Fixar pasta na tela inicial");
         s.put("pin_shortcut_sent", "Atalho enviado ao launcher");
         s.put("pin_shortcut_unsupported", "Seu launcher não suporta atalhos fixados");
+        s.put("update_title", "Procurar atualizações");
+        s.put("update_sub_default", "Versão atual: %s · Toca para verificar");
+        s.put("update_sub_available", "Nova versão %s disponível");
+        s.put("update_sub_checking", "A procurar no GitHub Releases...");
+        s.put("update_none_available", "Não há atualizações disponíveis");
+        s.put("update_up_to_date_badge", "ATUALIZADO");
+        s.put("update_checking_badge", "A VERIFICAR");
+        s.put("update_available_tag", "ATUALIZAÇÃO DISPONÍVEL");
+        s.put("update_whats_new", "NOVIDADES");
+        s.put("update_default_notes", "Melhorias de desempenho, estabilidade e correções gerais.");
+        s.put("update_btn_update", "Atualizar");
+        s.put("update_downloading_tag", "A TRANSFERIR ATUALIZAÇÃO");
+        s.put("update_check_error", "Não foi possível verificar atualizações");
+        s.put("update_download_error", "Erro ao transferir a atualização");
+        s.put("update_allow_install_hint", "Ativa «Permitir desta fonte» para instalar a atualização");
         TABLES.put("pt", s);
     }
 
@@ -895,7 +940,7 @@ public final class AppStrings {
         s.put("delete_single_desc", "L’espace sera libéré immédiatement.");
         s.put("confirm_delete", "Supprimer");
         s.put("perm_desc", "Pour parcourir vos dossiers, analyser le stockage et compresser/extraire des ZIP, cette application n’a besoin que de l’accès aux fichiers.");
-        s.put("perm_badge", "AUCUNE AUTORISATION SUPERFLUE · PAS DE CAMÉRA, CONTACTS, POSITION NI INTERNET");
+        s.put("perm_badge", "STOCKAGE ET MISES À JOUR UNIQUEMENT · SANS CAMÉRA, CONTACTS, POSITION NI MICRO");
         s.put("perm_cta", "Autoriser l’accès aux fichiers");
         s.put("vol_internal", "Stockage interne");
         s.put("vol_sd", "Carte SD");
@@ -982,6 +1027,21 @@ public final class AppStrings {
         s.put("pin_shortcut_desc", "Épingler sur l'écran d'accueil");
         s.put("pin_shortcut_sent", "Raccourci envoyé au lanceur");
         s.put("pin_shortcut_unsupported", "Votre lanceur ne prend pas en charge les raccourcis");
+        s.put("update_title", "Rechercher des mises à jour");
+        s.put("update_sub_default", "Version actuelle : %s · Appuyer pour vérifier");
+        s.put("update_sub_available", "Nouvelle version %s disponible");
+        s.put("update_sub_checking", "Vérification sur GitHub Releases...");
+        s.put("update_none_available", "Aucune mise à jour disponible");
+        s.put("update_up_to_date_badge", "À JOUR");
+        s.put("update_checking_badge", "RECHERCHE");
+        s.put("update_available_tag", "MISE À JOUR DISPONIBLE");
+        s.put("update_whats_new", "NOUVEAUTÉS");
+        s.put("update_default_notes", "Améliorations de performances, stabilité et correctifs généraux.");
+        s.put("update_btn_update", "Mettre à jour");
+        s.put("update_downloading_tag", "TÉLÉCHARGEMENT");
+        s.put("update_check_error", "Impossible de vérifier les mises à jour");
+        s.put("update_download_error", "Échec du téléchargement de la mise à jour");
+        s.put("update_allow_install_hint", "Activez « Autoriser depuis cette source » pour installer");
         TABLES.put("fr", s);
     }
 
@@ -1103,7 +1163,7 @@ public final class AppStrings {
         s.put("delete_single_desc", "Der Speicherplatz wird sofort freigegeben.");
         s.put("confirm_delete", "Löschen");
         s.put("perm_desc", "Um Ordner zu durchsuchen, Speicher zu analysieren und ZIP-Archive zu verwalten, benötigt diese App nur Dateizugriff.");
-        s.put("perm_badge", "KEINE UNNÖTIGEN RECHTE · KEINE KAMERA, KONTAKTE, STANDORT ODER INTERNET");
+        s.put("perm_badge", "NUR DATEIEN & UPDATES · OHNE KAMERA, KONTAKTE, STANDORT ODER MIKROFON");
         s.put("perm_cta", "Dateizugriff erlauben");
         s.put("vol_internal", "Interner Speicher");
         s.put("vol_sd", "SD-Karte");
@@ -1190,6 +1250,21 @@ public final class AppStrings {
         s.put("pin_shortcut_desc", "Ordner an Startbildschirm heften");
         s.put("pin_shortcut_sent", "Verknüpfung an Launcher gesendet");
         s.put("pin_shortcut_unsupported", "Dein Launcher unterstützt keine angehefteten Verknüpfungen");
+        s.put("update_title", "Nach Updates suchen");
+        s.put("update_sub_default", "Aktuelle Version: %s · Tippen zum Prüfen");
+        s.put("update_sub_available", "Neue Version %s verfügbar");
+        s.put("update_sub_checking", "Suche in GitHub Releases...");
+        s.put("update_none_available", "Keine Updates verfügbar");
+        s.put("update_up_to_date_badge", "AKTUELL");
+        s.put("update_checking_badge", "SUCHE");
+        s.put("update_available_tag", "UPDATE VERFÜGBAR");
+        s.put("update_whats_new", "NEUERUNGEN");
+        s.put("update_default_notes", "Leistungs-, Stabilitätsverbesserungen und allgemeine Korrekturen.");
+        s.put("update_btn_update", "Aktualisieren");
+        s.put("update_downloading_tag", "UPDATE WIRD GELADEN");
+        s.put("update_check_error", "Updates konnten nicht geprüft werden");
+        s.put("update_download_error", "Fehler beim Herunterladen des Updates");
+        s.put("update_allow_install_hint", "Aktiviere «Aus dieser Quelle zulassen» zur Installation");
         TABLES.put("de", s);
     }
 
@@ -1311,7 +1386,7 @@ public final class AppStrings {
         s.put("delete_single_desc", "Місце звільниться негайно.");
         s.put("confirm_delete", "Видалити");
         s.put("perm_desc", "Для перегляду папок, аналізу пам’яті та роботи з ZIP додатку потрібен лише доступ до файлів.");
-        s.put("perm_badge", "БЕЗ ЗАЙВИХ ДОЗВОЛІВ · БЕЗ КАМЕРИ, КОНТАКТІВ, ГЕОЛОКАЦІЇ ТА ІНТЕРНЕТУ");
+        s.put("perm_badge", "ЛИШЕ ФАЙЛИ ТА ОНОВЛЕННЯ · БЕЗ КАМЕРИ, КОНТАКТІВ, ГЕОЛОКАЦІЇ ТА МІКРОФОНА");
         s.put("perm_cta", "Надати доступ до файлів");
         s.put("vol_internal", "Внутрішня пам’ять");
         s.put("vol_sd", "SD-карта");
@@ -1398,6 +1473,21 @@ public final class AppStrings {
         s.put("pin_shortcut_desc", "Закріпити папку на головному екрані");
         s.put("pin_shortcut_sent", "Ярлик надіслано до лаунчера");
         s.put("pin_shortcut_unsupported", "Ваш лаунчер не підтримує закріплені ярлики");
+        s.put("update_title", "Перевірити оновлення");
+        s.put("update_sub_default", "Поточна версія: %s · Натисніть для перевірки");
+        s.put("update_sub_available", "Доступна нова версія %s");
+        s.put("update_sub_checking", "Пошук у GitHub Releases...");
+        s.put("update_none_available", "Немає доступних оновлень");
+        s.put("update_up_to_date_badge", "АКТУАЛЬНО");
+        s.put("update_checking_badge", "ПОШУК");
+        s.put("update_available_tag", "ДОСТУПНЕ ОНОВЛЕННЯ");
+        s.put("update_whats_new", "ЩО НОВОГО");
+        s.put("update_default_notes", "Покращення продуктивності, стабільності та виправлення помилок.");
+        s.put("update_btn_update", "Оновити");
+        s.put("update_downloading_tag", "ЗАВАНТАЖЕННЯ ОНОВЛЕННЯ");
+        s.put("update_check_error", "Не вдалося перевірити оновлення");
+        s.put("update_download_error", "Помилка завантаження оновлення");
+        s.put("update_allow_install_hint", "Увімкніть «Дозволити з цього джерела» для встановлення");
         TABLES.put("uk", s);
     }
 
@@ -1519,7 +1609,7 @@ public final class AppStrings {
         s.put("delete_single_desc", "存储空间将立即释放。");
         s.put("confirm_delete", "删除");
         s.put("perm_desc", "为了浏览文件夹、分析空间占用以及压缩/解压 ZIP 文件，本应用仅需要文件访问权限。");
-        s.put("perm_badge", "无多余权限 · 不请求相机、通讯录、位置或网络权限");
+        s.put("perm_badge", "仅文件与更新权限 · 无相机、通讯录、位置或麦克风权限");
         s.put("perm_cta", "授予文件访问权限");
         s.put("vol_internal", "内部存储");
         s.put("vol_sd", "SD 卡");
@@ -1606,6 +1696,21 @@ public final class AppStrings {
         s.put("pin_shortcut_desc", "固定文件夹到主屏幕");
         s.put("pin_shortcut_sent", "快捷方式已发送到桌面");
         s.put("pin_shortcut_unsupported", "当前桌面不支持固定快捷方式");
+        s.put("update_title", "检查更新");
+        s.put("update_sub_default", "当前版本：%s · 点击检查");
+        s.put("update_sub_available", "发现新版本 %s");
+        s.put("update_sub_checking", "正在检查 GitHub Releases...");
+        s.put("update_none_available", "暂无可用更新");
+        s.put("update_up_to_date_badge", "已是最新");
+        s.put("update_checking_badge", "检查中");
+        s.put("update_available_tag", "发现新版本");
+        s.put("update_whats_new", "更新内容");
+        s.put("update_default_notes", "性能优化、稳定性提升与常规修复。");
+        s.put("update_btn_update", "立即更新");
+        s.put("update_downloading_tag", "正在下载更新");
+        s.put("update_check_error", "无法检查更新");
+        s.put("update_download_error", "下载更新失败");
+        s.put("update_allow_install_hint", "请开启「允许来自此来源的应用」以安装更新");
         TABLES.put("zh", s);
     }
 
@@ -1727,7 +1832,7 @@ public final class AppStrings {
         s.put("delete_single_desc", "容量はすぐに解放されます。");
         s.put("confirm_delete", "削除");
         s.put("perm_desc", "フォルダ閲覧、容量分析、ZIPの圧縮・展開のためにファイルアクセス権限のみを使用します。");
-        s.put("perm_badge", "不要な権限なし · カメラ・連絡先・位置情報・通信権限は要求しません");
+        s.put("perm_badge", "ファイルと更新権限のみ · カメラ・連絡先・位置情報・マイク不要");
         s.put("perm_cta", "ファイルアクセスを許可");
         s.put("vol_internal", "内部ストレージ");
         s.put("vol_sd", "SDカード");
@@ -1814,6 +1919,21 @@ public final class AppStrings {
         s.put("pin_shortcut_desc", "ホーム画面に固定");
         s.put("pin_shortcut_sent", "ショートカットをランチャーに送信しました");
         s.put("pin_shortcut_unsupported", "お使いのランチャーはショートカット固定に非対応です");
+        s.put("update_title", "アップデートを確認");
+        s.put("update_sub_default", "現在のバージョン: %s · タップで確認");
+        s.put("update_sub_available", "新しいバージョン %s が利用可能です");
+        s.put("update_sub_checking", "GitHub Releases を確認中...");
+        s.put("update_none_available", "利用可能なアップデートはありません");
+        s.put("update_up_to_date_badge", "最新");
+        s.put("update_checking_badge", "確認中");
+        s.put("update_available_tag", "アップデートがあります");
+        s.put("update_whats_new", "更新内容");
+        s.put("update_default_notes", "パフォーマンスと安定性の向上、および全般的な修正。");
+        s.put("update_btn_update", "更新");
+        s.put("update_downloading_tag", "アップデートをダウンロード中");
+        s.put("update_check_error", "アップデートを確認できませんでした");
+        s.put("update_download_error", "アップデートのダウンロードに失敗しました");
+        s.put("update_allow_install_hint", "インストールするには「この提供元のアプリを許可」を有効にしてください");
         TABLES.put("ja", s);
     }
 
@@ -1935,7 +2055,7 @@ public final class AppStrings {
         s.put("delete_single_desc", "저장공간이 즉시 확보됩니다.");
         s.put("confirm_delete", "삭제");
         s.put("perm_desc", "폴더 탐색, 용량 분석 및 ZIP 압축/해제를 위해 파일 접근 권한만 필요합니다.");
-        s.put("perm_badge", "불필요한 권한 없음 · 카메라, 연락처, 위치, 인터넷 권한 미요청");
+        s.put("perm_badge", "파일 및 업데이트 권한만 · 카메라, 연락처, 위치, 마이크 권한 없음");
         s.put("perm_cta", "파일 접근 권한 허용");
         s.put("vol_internal", "내부 저장소");
         s.put("vol_sd", "SD 카드");
@@ -2022,6 +2142,21 @@ public final class AppStrings {
         s.put("pin_shortcut_desc", "홈 화면에 폴더 고정");
         s.put("pin_shortcut_sent", "런처로 바로가기를 보냈습니다");
         s.put("pin_shortcut_unsupported", "현재 런처에서는 바로가기 고정을 지원하지 않습니다");
+        s.put("update_title", "업데이트 확인");
+        s.put("update_sub_default", "현재 버전: %s · 탭하여 확인");
+        s.put("update_sub_available", "새 버전 %s 사용 가능");
+        s.put("update_sub_checking", "GitHub Releases 확인 중...");
+        s.put("update_none_available", "사용 가능한 업데이트가 없습니다");
+        s.put("update_up_to_date_badge", "최신");
+        s.put("update_checking_badge", "확인 중");
+        s.put("update_available_tag", "업데이트 사용 가능");
+        s.put("update_whats_new", "새로운 기능");
+        s.put("update_default_notes", "성능 및 안정성 개선과 일반 오류 수정.");
+        s.put("update_btn_update", "업데이트");
+        s.put("update_downloading_tag", "업데이트 다운로드 중");
+        s.put("update_check_error", "업데이트를 확인할 수 없습니다");
+        s.put("update_download_error", "업데이트 다운로드 오류");
+        s.put("update_allow_install_hint", "업데이트를 설치하려면 '이 출처 허용'을 활성화하세요");
         TABLES.put("ko", s);
     }
 }
