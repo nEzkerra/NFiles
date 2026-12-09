@@ -2,7 +2,7 @@
 set -euo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "$0")" && pwd)"
-SDK="/opt/android-sdk"
+SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/opt/android-sdk}}"
 BT="$SDK/build-tools/35.0.0"
 PLATFORM="$SDK/platforms/android-35/android.jar"
 BUILD="$PROJECT_DIR/build"
@@ -14,7 +14,8 @@ KEYSTORE="${NFILES_KEYSTORE:-$PROJECT_DIR/nfiles.keystore}"
 KEY_ALIAS="${NFILES_KEY_ALIAS:-nfiles}"
 KS_PASS="${NFILES_KEYSTORE_PASS:-}"
 KEY_PASS="${NFILES_KEY_PASS:-$KS_PASS}"
-APK_OUT="$BUILD/NFiles-v0.5.0-native.apk"
+VERSION_NAME="$(sed -n 's/.*android:versionName="\([^"]*\)".*/\1/p' "$PROJECT_DIR/AndroidManifest.xml" | head -n 1)"
+APK_OUT="${NFILES_APK_OUT:-$BUILD/NFiles-v${VERSION_NAME}-native.apk}"
 
 rm -rf "$BUILD"
 mkdir -p "$BUILD/res_compiled" "$BUILD/gen" "$BUILD/classes" "$BUILD/dex"

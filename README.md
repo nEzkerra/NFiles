@@ -25,7 +25,11 @@ Requiere Android SDK 35 instalado en `/opt/android-sdk` (o ajustar `SDK` en `bui
 bash build.sh
 ```
 
-Para firmar una release oficial, proporciona las variables de entorno `NFILES_KEYSTORE`, `NFILES_KEY_ALIAS`, `NFILES_KEYSTORE_PASS` y `NFILES_KEY_PASS` (o un archivo local `.signing.env` excluido de Git). Si no están presentes, `build.sh` genera automáticamente un keystore de depuración efímero dentro de `build/` para pruebas locales.
+Para firmar una release oficial en local, proporciona las variables de entorno `NFILES_KEYSTORE`, `NFILES_KEY_ALIAS`, `NFILES_KEYSTORE_PASS` y `NFILES_KEY_PASS` (o un archivo local `.signing.env` excluido de Git). Si no están presentes, `build.sh` genera automáticamente un keystore de depuración efímero dentro de `build/` para pruebas locales.
+
+## Releases automáticas (GitHub Actions)
+
+Al publicar una Release en GitHub, el workflow [`.github/workflows/release.yml`](.github/workflows/release.yml) compila el APK directamente en GitHub, valida `javac -Werror`, comprueba los 3 permisos mínimos de almacenamiento, verifica la firma APK Signature Scheme v3 usando los secretos cifrados del repositorio (`NFILES_KEYSTORE_B64`, `NFILES_KEY_ALIAS`, `NFILES_KEYSTORE_PASS`, `NFILES_KEY_PASS`) y adjunta `NFiles-vX.Y.Z-native.apk` automáticamente.
 
 ---
 

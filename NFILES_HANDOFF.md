@@ -29,11 +29,11 @@
   - **Every code modification MUST bump the app version** (`android:versionCode` +1 and semantic `android:versionName`):
     - **Minor modifications** (bug fixes, refactors, code cleanup, small adjustments): increment the patch number (e.g., `0.5.0` → `0.5.1`).
     - **Major modifications** (significant new features or architectural changes): increment the minor/major number (e.g., `0.5.0` → `0.6.0`).
-    - Keep all version references synchronized before building: `AndroidManifest.xml` (`versionCode` & `versionName`), `build.sh` (`APK_OUT`), `SettingsController.java` (`APP_VERSION_BADGE`), `CHANGELOG.md`, and `NFILES_HANDOFF.md`.
-  - **GitHub (`nEzkerra/NFiles`) + GitHub Releases is the primary source of truth:**
+    - Keep all version references synchronized before building: `AndroidManifest.xml` (`versionCode` & `versionName`), `SettingsController.java` (`APP_VERSION_BADGE`), `CHANGELOG.md`, and `NFILES_HANDOFF.md` (`build.sh` reads `versionName` automatically from `AndroidManifest.xml` and honors `ANDROID_SDK_ROOT`/`ANDROID_HOME`).
+  - **GitHub (`nEzkerra/NFiles`) + GitHub Releases + GitHub Actions is the primary release flow:**
     - Commit source changes cleanly to GitHub (never commit `build/`, `*.keystore`, `*.jks`, `.signing.env`, or `*.apk`).
-    - Never hardcode keystore passwords in Git. In fresh sessions, fetch `nfiles.keystore` and `signing.env` (copied to `.signing.env`) from the private Google Drive `NFiles-Signing` folder before building release APKs so updates remain installable in-place.
-    - Publish every release with a Git tag (`vX.Y.Z`) and a GitHub Release (`gh release create vX.Y.Z build/NFiles-vX.Y.Z-native.apk`) attaching the signed APK.
+    - Never hardcode keystore passwords in Git. Release signing secrets (`NFILES_KEYSTORE_B64`, `NFILES_KEY_ALIAS`, `NFILES_KEYSTORE_PASS`, `NFILES_KEY_PASS`) are stored encrypted in GitHub Actions Secrets, with a backup in the private Google Drive `NFiles-Signing` folder.
+    - To publish a release, create the GitHub Release (`gh release create vX.Y.Z ...` without binary upload from VM): `.github/workflows/release.yml` automatically builds, runs strict `javac -Werror` lint, verifies strictly 3 storage permissions, signs v3 with `nfiles.keystore`, and attaches `NFiles-vX.Y.Z-native.apk` using `GITHUB_TOKEN`.
 
 ---
 
@@ -81,6 +81,9 @@
 
 ```
 .
+├── .github/
+│   └── workflows/
+│       └── release.yml          # Automated APK build, lint/perm/v3 gates & Release upload
 ├── .gitignore                   # Excludes build/, *.keystore, *.jks, .signing.env, *.apk
 ├── AndroidManifest.xml          # package="com.nfiles.app", label="NFiles", v0.5.0 (code 11), singleTop
 ├── build.sh                     # Offline SDK 35 build & v3 signing script (env/.signing.env + debug fallback)

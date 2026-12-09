@@ -1,0 +1,131 @@
+name: Release APK
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      attach_to_release:
+        description: "Adjuntar APK a una release existente (solo si release_tag no está vacío)"
+        type: boolean
+        required: false
+        default: false
+      release_tag:
+        description: "Tag de la release destino (p. ej. v0.5.1)"
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    name: Build, Verify & Attach APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Ensure Android SDK 35 (platform & build-tools 35.0.0)
+        run: |
+          SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          if [ ! -f "$SDK/platforms/android-35/android.jar" ] || [ ! -d "$SDK/build-tools/35.0.0" ]; then
+            SDKMANAGER="$(find "$SDK/cmdline-tools" -name sdkmanager 2>/dev/null | head -n 1)"
+            if [ -z "$SDKMANAGER" ]; then
+              echo "ERROR: sdkmanager not found under $SDK/cmdline-tools"
+              exit 1
+            fi
+            { yes || true; } | "$SDKMANAGER" --licenses > /dev/null
+            "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0"
+          fi
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+
+      - name: Decode release keystore
+        env:
+          NFILES_KEYSTORE_B64: ${{ secrets.NFILES_KEYSTORE_B64 }}
+          NFILES_KEY_ALIAS: ${{ secrets.NFILES_KEY_ALIAS }}
+          NFILES_KEYSTORE_PASS: ${{ secrets.NFILES_KEYSTORE_PASS }}
+          NFILES_KEY_PASS: ${{ secrets.NFILES_KEY_PASS }}
+        run: |
+          if [ -z "$NFILES_KEYSTORE_B64" ] || [ -z "$NFILES_KEY_ALIAS" ] || [ -z "$NFILES_KEYSTORE_PASS" ] || [ -z "$NFILES_KEY_PASS" ]; then
+            echo "ERROR: Missing signing secrets (NFILES_KEYSTORE_B64, NFILES_KEY_ALIAS, NFILES_KEYSTORE_PASS, NFILES_KEY_PASS)."
+            exit 1
+          fi
+          printf '%s' "$NFILES_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/nfiles.keystore"
+
+      - name: Build signed APK
+        id: build
+        env:
+          NFILES_KEYSTORE: ${{ runner.temp }}/nfiles.keystore
+          NFILES_KEY_ALIAS: ${{ secrets.NFILES_KEY_ALIAS }}
+          NFILES_KEYSTORE_PASS: ${{ secrets.NFILES_KEYSTORE_PASS }}
+          NFILES_KEY_PASS: ${{ secrets.NFILES_KEY_PASS }}
+        run: |
+          bash build.sh
+          VERSION_NAME="$(sed -n 's/.*android:versionName="\([^"]*\)".*/\1/p' AndroidManifest.xml | head -n 1)"
+          APK_PATH="build/NFiles-v${VERSION_NAME}-native.apk"
+          if [ ! -f "$APK_PATH" ]; then
+            echo "ERROR: Expected APK not found at $APK_PATH"
+            exit 1
+          fi
+          echo "apk_path=$APK_PATH" >> "$GITHUB_OUTPUT"
+          echo "apk_name=$(basename "$APK_PATH")" >> "$GITHUB_OUTPUT"
+
+      - name: Strict lint, permissions & v3 release certificate gates
+        env:
+          APK_PATH: ${{ steps.build.outputs.apk_path }}
+        run: |
+          mkdir -p /tmp/nfiles_lint
+          javac -source 11 -target 11 -Xlint:all,-options,-deprecation -Werror \
+            -classpath "$ANDROID_SDK_ROOT/platforms/android-35/android.jar" \
+            -d /tmp/nfiles_lint \
+            @build/sources.txt
+          rm -rf /tmp/nfiles_lint
+
+          PERMS="$("$ANDROID_SDK_ROOT/build-tools/35.0.0/aapt2" dump permissions "$APK_PATH" | grep '^uses-permission:' | sort)"
+          EXPECTED="$(printf '%s\n%s\n%s' \
+            "uses-permission: name='android.permission.MANAGE_EXTERNAL_STORAGE'" \
+            "uses-permission: name='android.permission.READ_EXTERNAL_STORAGE' maxSdkVersion='32'" \
+            "uses-permission: name='android.permission.WRITE_EXTERNAL_STORAGE' maxSdkVersion='29'")"
+          if [ "$PERMS" != "$EXPECTED" ]; then
+            echo "ERROR: Unexpected permissions detected:"
+            echo "$PERMS"
+            exit 1
+          fi
+
+          VERIFY_OUT="$("$ANDROID_SDK_ROOT/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK_PATH")"
+          echo "$VERIFY_OUT"
+          echo "$VERIFY_OUT" | grep -q "Verified using v3 scheme (APK Signature Scheme v3): true"
+          echo "$VERIFY_OUT" | grep -qi "aa8ff010357d7d28c53139accbcb3937f5dd38242e5ff6dfc3c2fa33f0484a09"
+
+      - name: Attach APK to GitHub Release
+        if: ${{ github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.attach_to_release && inputs.release_tag != '') }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APK_PATH: ${{ steps.build.outputs.apk_path }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          INPUT_TAG: ${{ inputs.release_tag }}
+        run: |
+          TARGET_TAG="${RELEASE_TAG:-$INPUT_TAG}"
+          gh release upload "$TARGET_TAG" "$APK_PATH" --repo "$GITHUB_REPOSITORY" --clobber
+
+      - name: Upload workflow dry-run artifact
+        if: ${{ github.event_name == 'workflow_dispatch' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.build.outputs.apk_name }}
+          path: ${{ steps.build.outputs.apk_path }}
+          retention-days: 7
+
+      - name: Clean up temporary keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/nfiles.keystore"
