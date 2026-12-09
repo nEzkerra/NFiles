@@ -1,0 +1,135 @@
+# NFiles (`com.nfiles.app`) — Project Handoff & Architecture Guide
+
+> **Current Version:** `v0.5.0` (`versionCode 11`) — 100% Native Android (Pure Java, Android SDK 35, 120 Hz, zero WebView, zero external dependencies).
+> **Visible App Name:** `NFiles` (`android:label="NFiles"`)
+> **Android Package ID:** `com.nfiles.app`
+> **Primary Repository (GitHub):** `nEzkerra/NFiles`
+> **Release Signing Keystore:** `nfiles.keystore` (gitignored, excluded from Git — Certificate SHA-256: `AA:8F:F0:10:35:7D:7D:28:C5:31:39:AC:CB:CB:39:37:F5:DD:38:24:2E:5F:F6:DF:C3:C2:FA:33:F0:48:4A:09`)
+> **Google Drive Signing Backup Folder:** `NFiles-Signing` (ID: `1qYboK8Q4CiM-_yq6d4I5gj2RWL9S131u` under `11Oc1ji9gdIS3lQx3ZXze5cvsSjSmOvmF`)
+
+---
+
+## 1. Non-Negotiable Principles & User Preferences
+
+- **Language with User:** Always communicate with the user in **Spanish**.
+- **Strictly Minimal Permissions (NEVER add others):**
+  - `android.permission.MANAGE_EXTERNAL_STORAGE`
+  - `android.permission.READ_EXTERNAL_STORAGE` (`maxSdkVersion="32"`)
+  - `android.permission.WRITE_EXTERNAL_STORAGE` (`maxSdkVersion="29"`)
+  - **ZERO** internet, camera, contacts, location, microphone, or vibrate permissions. Always verify with `aapt2 dump permissions` on every build.
+- **Minimal Monochrome & DotMatrix Design Identity:**
+  - Clean matte monochrome surfaces (Light `#F3F4F6`/`#FFFFFF`, Dark `#0B0B0C`/`#161618`, optional **AMOLED** `#000000` locked to Dark mode only, optional subtle **Dot Grid** canvas texture).
+  - **5 WCAG AA Contrast-Adaptive Accents** (`red` / `"Rojo"`, `blue`, `yellow`, `green`, `purple`) defined in `ThemePalette.java`, each passing ≥ 4.5:1 contrast in both Light and Dark modes.
+  - **NO Liquid Glass sliders** and **NO haptic feedback** (explicitly rejected by the user).
+  - **120 Hz Native Smoothness:** Requests highest display refresh rate (`preferredDisplayModeId` / `preferredRefreshRate`), uses `ViewHolder`-recycled `ListView` adapters (`ExplorerAdapter`, `StorageAdapter`), direct `Canvas` custom views, and GPU `RenderEffect` blur (API 31+).
+- **Offline Zero-Gradle Build Pipeline (`build.sh`):**
+  - Compiles in ~12 seconds using Android SDK 35 tools directly: `aapt2 compile` → `aapt2 link` → `javac -source 11 -target 11` → `d8 --min-api 29` → `zipalign` → `apksigner` (APK Signature Scheme v2/v3).
+  - Always run strict lint verification: `javac -Xlint:all,-options,-deprecation -Werror` (must have 0 errors and 0 warnings).
+- **Mandatory Versioning & GitHub Release Policy:**
+  - **Every code modification MUST bump the app version** (`android:versionCode` +1 and semantic `android:versionName`):
+    - **Minor modifications** (bug fixes, refactors, code cleanup, small adjustments): increment the patch number (e.g., `0.5.0` → `0.5.1`).
+    - **Major modifications** (significant new features or architectural changes): increment the minor/major number (e.g., `0.5.0` → `0.6.0`).
+    - Keep all version references synchronized before building: `AndroidManifest.xml` (`versionCode` & `versionName`), `build.sh` (`APK_OUT`), `SettingsController.java` (`APP_VERSION_BADGE`), `CHANGELOG.md`, and `NFILES_HANDOFF.md`.
+  - **GitHub (`nEzkerra/NFiles`) + GitHub Releases is the primary source of truth:**
+    - Commit source changes cleanly to GitHub (never commit `build/`, `*.keystore`, `*.jks`, `.signing.env`, or `*.apk`).
+    - Never hardcode keystore passwords in Git. In fresh sessions, fetch `nfiles.keystore` and `signing.env` (copied to `.signing.env`) from the private Google Drive `NFiles-Signing` folder before building release APKs so updates remain installable in-place.
+    - Publish every release with a Git tag (`vX.Y.Z`) and a GitHub Release (`gh release create vX.Y.Z build/NFiles-vX.Y.Z-native.apk`) attaching the signed APK.
+
+---
+
+## 2. Implemented Feature Set (Up to `v0.5.0`)
+
+1. **Main File Explorer (`MainActivity.java`, `ExplorerAdapter.java`, `FileRepository.java`):**
+   - Multi-volume switcher pills (`INT`, `SD`, `USB` / OTG) with live storage usage.
+   - **Hero Storage Widget:** 30-dot matrix bar (`DotMatrixBarView`) + circular accent button with perfectly centered `USADO / XX% / ANALIZAR ›` text (opens Storage Breakdown).
+   - **Category Filter Pills:** Images, Videos, ZIP/RAR, Docs.
+   - **Navigable Subfolder Breadcrumbs:** Horizontal scrollable pill path (`INT › DCIM › Camera`) with tap-to-jump and auto-scroll to deepest folder.
+   - **Async Real Thumbnails (`ThumbnailLoader.java`):** `LruCache`-backed async image & video thumbnail decoding with EXIF orientation support and circular `▶` badge on videos, rendered in both List and 2-Column Grid views.
+   - **Minimal 3-Dot Quick Peek Icon:** All file/folder rows and grid cards use crisp 3 vertical dots (`NFilesIcons.THREE_DOTS`) while Quick Settings keeps `NFilesIcons.EYE` for Hidden Files.
+   - **Real-Time Search:** Debounced (200 ms) search across the active volume showing relative folder paths.
+   - **Long-Press Multi-Selection ONLY:** No always-visible checkboxes; long-pressing an item reveals animated selection bubbles and the floating bottom action bar (`Copiar`, `Mover`, `ZIP`, `Enviar`, `Borrar`).
+2. **Floating `+` Speed-Dial Bubbles (Zero Blur) & Quick Creation:**
+   - Tapping `+` rotates it 45° into `×` and springs 3 staggered pill bubbles upward without blurring or dimming the file list; long-pressing `+` opens *Nueva carpeta* directly.
+   - **Nested Folders:** Supports `/` paths (e.g. `Proyecto/2026/Assets`) with a live hierarchy preview pill and single-step `mkdirs()`.
+   - **Quick Text File / Note:** Filename input + 5 extension chips (`.txt`, `.md`, `.json`, `.csv`, `.log`) + optional multiline UTF-8 body with live byte counter.
+   - **Smart Clipboard Paste:** Detects clipboard Image URIs (`IMG`) or Text/JSON (`TXT`/`JSON`) with an accent badge on the top bubble and opens a confirmation preview modal with editable filename before saving.
+3. **Real Destination Copy / Move Clipboard Mode + Conflict Resolution:**
+   - Selecting items and tapping **Copiar** or **Mover** enters Clipboard Mode (`Pegar` / `Pegar (N)` FAB + top-left Cancel `✕` button).
+   - User navigates freely across folders/volumes and taps `Pegar` (guarded against pasting a folder inside itself via canonical path checks).
+   - **Folder Merge & File Conflict Modal:** Existing destination folders are merged recursively; colliding files pause the transfer and display a modal comparing Source vs Destination size/date with **`Conservar ambos`** (`nombre (1).ext`, accent primary), **`Omitir`**, **`Reemplazar`**, and an **"Aplicar a todos"** toggle.
+4. **Dot-Matrix Real Progress & Safe Cancellation:**
+   - Byte-level progress sheet (`DotProgressBarView`, 2 rows × 16 cols = 32 accent dots + pulsing leading dot) with **DotMatrix percentage (`DotMatrixView`)**, transferred bytes, live speed, destination path, ETA, and safe **Cancel** button (cleans up partial files/ZIPs) with a 350 ms smart delay.
+5. **Favorites Bubble & Quick Peek Pro:**
+   - Star (`★`/`☆`) circular button on the **left** of the search bar, mirroring Quick Settings (GPU `RenderEffect` blur + spring expansion animation).
+   - **Launcher Folder Shortcut:** Quick Peek header pin button (`NFilesIcons.PIN_SHORTCUT`) using `ShortcutManager.requestPinShortcut` (adaptive monochrome icon with accent dot, opens folder directly via `singleTop`).
+   - **Quick Peek Modal with `Resumen` / `Propiedades` tabs:**
+     - **Pinch-to-Zoom (`ZoomImageView`) + Fullscreen Viewer:** EXIF-rotated high-res preview with native 120 Hz pinch-to-zoom (1×–5×), double-tap (1×↔2.5×), bounded drag-to-pan, `Reset 1×` pill, and `⛶` Fullscreen overlay (up to 6× zoom).
+     - **Full Properties + On-Demand SHA-256 / MD5:** Tappable full path, exact byte size, MIME type, media dimensions, full timestamp, POSIX permissions, single-pass async SHA-256 + MD5 calculator (with mini 12-dot accent loader and cancellation on close), copy buttons, and live hash verifier.
+     - Plus ZIP entry list, text snippet viewer, Star toggle, **`Ir a ubicación`**, Rename, Delete, Extract ZIP, and Open (`NFilesProvider`).
+6. **Quick Settings Bubble (Right of Search Bar):**
+   - View toggle (`Lista` / `Iconos`), Hidden files `(.)` toggle, Sort By (`Nombre`, `Fecha`, `Peso`, `Tipo`) + `↑ ASC` / `↓ DESC`, and shortcut to Extended Settings.
+7. **Storage Breakdown Sub-Screen (`StorageAdapter.java`, `PieChartView.java`):**
+   - Interactive Canvas pie chart shaded with 6 tonal variants of the active accent color + full largest-to-smallest file list with Quick Peek & `Ir a ubicación`.
+8. **Full Offline Multilingual Engine (`AppStrings.java`) & Language Pop-up:**
+   - **`Sistema` (`AUTO`)** auto-detection via `LocaleList.getDefault()` (fallback `en`) + live `onConfigurationChanged` (`locale|layoutDirection`) handling.
+   - **9 complete languages (211 symmetric keys each):** `es`, `en`, `pt`, `fr`, `de`, `uk`, `zh`, `ja`, `ko`.
+   - Automatic Serif fallback on non-Latin scripts (`uk`, `zh`, `ja`, `ko`) with `DotMatrix ⊘` lock.
+
+---
+
+## 3. Source Code Map (`NFiles/`)
+
+```
+.
+├── .gitignore                   # Excludes build/, *.keystore, *.jks, .signing.env, *.apk
+├── AndroidManifest.xml          # package="com.nfiles.app", label="NFiles", v0.5.0 (code 11), singleTop
+├── build.sh                     # Offline SDK 35 build & v3 signing script (env/.signing.env + debug fallback)
+├── CHANGELOG.md                 # Full release history (v0.4.0 – v0.5.0)
+├── NFILES_HANDOFF.md            # This handoff document
+├── README.md                    # GitHub project overview & build instructions
+├── res/
+│   ├── drawable/                # Launcher vector drawables
+│   ├── mipmap-anydpi-v26/       # Adaptive launcher icons
+│   └── values/styles.xml        # Theme.NFiles (DeviceDefault.NoActionBar)
+└── src/com/nfiles/app/
+    ├── MainActivity.java              # Slim Activity coordinator: lifecycle, insets, navigation, selection & clipboard state
+    ├── UiKit.java                     # Shared native UI builders, title binding, volume lookup, 120 Hz animators
+    ├── QuickPeekController.java       # Quick Peek Pro modal, SHA-256/MD5 calculator, launcher shortcuts & fullscreen zoom
+    ├── TransferOverlayController.java # Dot-matrix progress sheet, conflict resolution modal & cancellable op lifecycle
+    ├── SettingsController.java        # Extended Settings sub-screen (theme, font, accent, bg) & Language Picker pop-up
+    ├── QuickPanelsController.java     # Quick Settings (right) & Favorites (left) top-bar bubble overlays
+    ├── FabAndModalsController.java    # Floating "+" / "Pegar" FAB, 3 speed-dial bubbles, clipboard paste & file modals
+    ├── AppStrings.java                # 9-language + System offline i18n engine (211 symmetric keys)
+    ├── ThemePalette.java              # Light/Dark/AMOLED/DotGrid tokens, 5 WCAG AA accents, Prefs ("nfiles_prefs")
+    ├── ExplorerAdapter.java           # 120 Hz ViewHolder ListView adapter (Header, Hero, Cats, Crumbs, List/Grid)
+    ├── StorageAdapter.java            # 120 Hz Storage Breakdown adapter (Pie + sorted file list)
+    ├── FileRepository.java            # Async I/O: volumes, listing, search, categories, ZIP/unzip, copy/move, hashes, notes
+    ├── FileModels.java                # FileItem, VolumeInfo, QuickPeekInfo, ProgressInfo, ConflictInfo, HashResult, formatters
+    ├── ThumbnailLoader.java           # Async LruCache image/video thumbnail loader with EXIF rotation
+    ├── NFilesProvider.java            # Zero-dependency ContentProvider (com.nfiles.app.provider)
+    ├── NFilesIcons.java               # Crisp Canvas vector icon renderer (incl. THREE_DOTS, PIN_SHORTCUT, EXPAND)
+    ├── DotMatrixView.java             # Custom 5x5 DotMatrix Canvas typography view (titles & progress %)
+    ├── DotMatrixBarView.java          # 30-dot storage progress widget
+    ├── DotProgressBarView.java        # 120 Hz Canvas dot-matrix transfer & hash progress bar (2x16 / 1x12)
+    ├── ZoomImageView.java             # Native pinch-to-zoom, double-tap, and bounded drag-to-pan ImageView
+    └── PieChartView.java              # Interactive Canvas storage pie chart
+```
+
+---
+
+## 4. Previously Fixed Bugs (Do Not Regress)
+
+1. **Storage Circle Text Misalignment:** `LinearLayout.addView(tv)` without explicit `LayoutParams` left-aligned text; always keep `LayoutParams(MATCH_PARENT, WRAP_CONTENT)`, `Gravity.CENTER`, `TEXT_ALIGNMENT_CENTER`, and `setIncludeFontPadding(false)` in `ExplorerAdapter.bindHero`.
+2. **IME Keyboard Covering Bottom-Sheet Modals:** `applyInsets()` reads `WindowInsets.Type.ime()` and positions `modalCard` above `Math.max(safeBottomPx, imeBottomPx) + dp(12)`.
+3. **1-Frame Flash on Bubble Overlays:** Always set `alpha = 0f` and initial `scaleX/Y` BEFORE setting `overlay.setVisibility(View.VISIBLE)`.
+4. **Self-Copy/Move Folder Recursion:** Guarded in `FileRepository.copyOrMoveAsync` using `getCanonicalPath()`.
+
+---
+
+## 5. Recommended Next Roadmap Ideas
+
+- Built-in native PDF viewer (`PdfRenderer`) & mini dot-matrix audio player in Quick Peek.
+- Fullscreen image swipe next/previous across the current folder.
+- Batch rename + "Select All" button in selection bar.
+- Storage large-folders breakdown & duplicate-file finder.
+- Scroll position memory when navigating back up folders.

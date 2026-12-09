@@ -1,0 +1,1752 @@
+package com.nfiles.app;
+
+import android.Manifest;
+import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.res.Configuration;
+import android.graphics.Color;
+import android.graphics.RenderEffect;
+import android.graphics.Shader;
+import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.Settings;
+import android.text.Editable;
+import android.text.TextUtils;
+import android.text.TextWatcher;
+import android.util.TypedValue;
+import android.view.Display;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.view.WindowManager;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.AbsListView;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ListView;
+import android.widget.TextView;
+
+import com.nfiles.app.FileModels.FileItem;
+import com.nfiles.app.FileModels.StorageReport;
+import com.nfiles.app.FileModels.VolumeInfo;
+
+import java.io.File;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/**
+ * 100% Native Android Activity for NFiles.
+ * Coordinates the main file explorer, storage breakdown, navigation/selection/clipboard state,
+ * and delegates overlay UIs to focused controller classes while staying locked at up to 120 Hz.
+ */
+public class MainActivity extends Activity {
+
+    private static final int REQ_LEGACY_STORAGE = 1001;
+    static final String EXTRA_OPEN_FOLDER_PATH = "com.nfiles.app.OPEN_FOLDER";
+
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private AppStrings strings;
+    private FileRepository repo;
+    private ThumbnailLoader thumbLoader;
+    private ThemePalette theme;
+    private ThemePalette.Prefs prefs;
+
+    // Modular UI Controllers
+    private QuickPeekController quickPeekCtrl;
+    private TransferOverlayController transferCtrl;
+    private SettingsController settingsCtrl;
+    private QuickPanelsController quickPanels;
+    private FabAndModalsController fabModalsCtrl;
+
+    // Insets (px)
+    private int safeTopPx;
+    private int safeBottomPx;
+    private int imeBottomPx;
+
+    // App State
+    private boolean hasPerm = false;
+    private boolean systemDark = false;
+    private String themeMode = "system";
+    private String accentKey = "red";
+    private String titleFont = "serif";
+    private String bgMode = "matte";
+    private String viewMode = "list";
+    private String sortBy = "name";
+    private String sortDir = "asc";
+    private boolean showHidden = false;
+    private String langMode = "system";
+    private Set<String> favoritePaths = new HashSet<>();
+
+    private List<VolumeInfo> volumes = new ArrayList<>();
+    private VolumeInfo activeVolume;
+    private String currentPath = "";
+    private String activeCategory = null;
+    private List<FileItem> currentItems = new ArrayList<>();
+    private boolean listingLoading = false;
+    private String listingLoadingLabel = "";
+    private String highlightPath = null;
+    private String pendingRevealPath = null;
+    private String pendingShortcutFolderPath = null;
+    private Runnable clearHighlightRunnable;
+
+    private boolean selectMode = false;
+    private final Set<String> selectedPaths = new HashSet<>();
+
+    // Real destination Copy/Move Clipboard Mode
+    private String clipboardMode = null; // null, "copy", or "move"
+    private final List<String> clipboardPaths = new ArrayList<>();
+
+    private boolean storageOpen = false;
+    private boolean modalOpen = false;
+    private boolean suppressSearchEvent = false;
+    private Runnable pendingSearchRunnable;
+    private Runnable pendingToastHide;
+
+    // Storage breakdown state
+    private boolean storageLoading = false;
+    private StorageReport storageReport = new StorageReport(0, 0L, null);
+    private int activePieIndex = 0;
+
+    // Root & Main Explorer Views
+    private FrameLayout rootContainer;
+    private FrameLayout mainStage;
+    private LinearLayout topBar;
+    private ImageView backBtn;
+    private ImageView favBtn;
+    private LinearLayout searchPill;
+    private ImageView searchIconIv;
+    private EditText searchInput;
+    private ImageView clearSearchBtn;
+    private ImageView qsBtn;
+    private ListView explorerList;
+    private ExplorerAdapter explorerAdapter;
+
+    // Selection Action Bar
+    private LinearLayout selectionBar;
+    private TextView selectionCountTv;
+    private TextView selectionCancelBtn;
+    private LinearLayout selectionActionsRow;
+
+    // Storage Breakdown Sub-Screen
+    private FrameLayout storageScreen;
+    private ListView storageList;
+    private StorageAdapter storageAdapter;
+
+    // Bottom Sheet Modal Container
+    private FrameLayout modalOverlay;
+    private LinearLayout modalCard;
+
+    // Permission Onboarding Screen
+    private FrameLayout permissionScreen;
+    private LinearLayout permCard;
+    private FrameLayout permIconCircle;
+    private ImageView permIconIv;
+    private View permAccentDot;
+    private TextView permTitleTv;
+    private TextView permDescTv;
+    private TextView permBadgeTv;
+    private TextView permActionBtn;
+
+    // Toast
+    private TextView toastTv;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+
+        strings = new AppStrings();
+        prefs = new ThemePalette.Prefs(this);
+        theme = new ThemePalette();
+
+        safeTopPx = dp(32);
+        safeBottomPx = dp(16);
+
+        setupEdgeToEdgeAndHighRefreshRate();
+        loadPrefs();
+        repo = new FileRepository(this, strings);
+        thumbLoader = new ThumbnailLoader();
+        systemDark = isSystemDarkNow();
+        resolveTheme();
+
+        initControllers();
+        buildUi();
+        applyThemeToAllViews();
+        captureShortcutIntent(getIntent());
+    }
+
+    private void initControllers() {
+        quickPeekCtrl = new QuickPeekController(this, theme, strings, repo, new QuickPeekController.Host() {
+            @Override public void showModalContent() { MainActivity.this.showModalContent(); }
+            @Override public void closeModal() { MainActivity.this.closeModal(); }
+            @Override public boolean isModalOpen() { return modalOpen; }
+            @Override public boolean isFavorite(String path) { return favoritePaths.contains(path); }
+            @Override public boolean toggleFavorite(String path) { return toggleFavoritePath(path); }
+            @Override public void goToItemLocation(String parentPath, String targetPath) {
+                MainActivity.this.goToItemLocation(parentPath, targetPath);
+            }
+            @Override public void openRenameModal(String path) { fabModalsCtrl.openRenameModal(modalCard, path); }
+            @Override public void confirmDeleteSingle(String path) { MainActivity.this.confirmDeleteSingle(path); }
+            @Override public void extractZip(String zipPath, String destParentPath) {
+                AtomicBoolean cancelFlag = transferCtrl.beginCancellableOp();
+                repo.extractZipAsync(zipPath, formatDestLabel(destParentPath), cancelFlag, transferCtrl.getOperationListener());
+            }
+            @Override public void openFolder(String folderPath) { openFolderPath(folderPath); }
+            @Override public boolean openFileNative(String filePath) { return repo.openFileNative(MainActivity.this, filePath); }
+            @Override public void showToast(String msg) { MainActivity.this.showToast(msg); }
+            @Override public void copyToClipboard(String label, String text, String toastMsg) {
+                MainActivity.this.copyToClipboard(label, text, toastMsg);
+            }
+            @Override public void hideKeyboard() { MainActivity.this.hideKeyboard(); }
+            @Override public void syncBackgroundBlur() { MainActivity.this.syncBackgroundBlur(); }
+            @Override public String getActiveVolumeRoot() { return activeVolume != null ? activeVolume.rootPath : null; }
+        });
+
+        transferCtrl = new TransferOverlayController(this, theme, strings, mainHandler, new TransferOverlayController.Host() {
+            @Override public void syncBackgroundBlur() { MainActivity.this.syncBackgroundBlur(); }
+            @Override public void showToast(String msg) { MainActivity.this.showToast(msg); }
+            @Override public void onOperationFinished(boolean shouldRefresh) {
+                if (shouldRefresh) {
+                    loadVolumesAndRefresh(true);
+                    if (storageOpen) triggerStorageScan();
+                }
+            }
+        });
+
+        settingsCtrl = new SettingsController(this, theme, strings, new SettingsController.Host() {
+            @Override public String getThemeMode() { return themeMode; }
+            @Override public String getAccentKey() { return accentKey; }
+            @Override public String getBgMode() { return bgMode; }
+            @Override public String getLangMode() { return langMode; }
+            @Override public void onSetThemeMode(String mode) { setThemeMode(mode); }
+            @Override public void onSetTitleFont(String font) { setTitleFont(font); }
+            @Override public void onSetAccentKey(String key) { setAccentKey(key); }
+            @Override public void onSetBgMode(String bg) { setBgMode(bg); }
+            @Override public void onSetLanguageMode(String id) { setLanguageMode(id); }
+            @Override public void onSettingsOpened() {
+                quickPanels.closeQS();
+                clearSelection();
+                fabModalsCtrl.setFabVisible(false);
+            }
+            @Override public void onSettingsClosed() {
+                if (!storageOpen && selectedPaths.isEmpty()) fabModalsCtrl.setFabVisible(true);
+            }
+            @Override public void onHideKeyboard() { MainActivity.this.hideKeyboard(); }
+            @Override public void onSyncBackgroundBlur() { MainActivity.this.syncBackgroundBlur(); }
+        });
+
+        quickPanels = new QuickPanelsController(this, theme, strings, repo, new QuickPanelsController.Host() {
+            @Override public String getViewMode() { return viewMode; }
+            @Override public boolean isShowHidden() { return showHidden; }
+            @Override public String getSortBy() { return sortBy; }
+            @Override public String getSortDir() { return sortDir; }
+            @Override public Set<String> getFavoritePaths() { return favoritePaths; }
+            @Override public List<VolumeInfo> getVolumes() { return volumes; }
+            @Override public void onToggleViewMode() { toggleViewMode(); }
+            @Override public void onToggleHidden() { toggleHiddenQuick(); }
+            @Override public void onSetSortBy(String field) { setSortBy(field); }
+            @Override public void onToggleSortDir() { toggleSortDir(); }
+            @Override public void onOpenSettings() { settingsCtrl.openSettings(); }
+            @Override public void onOpenFavoriteFolder(VolumeInfo matchedVol, String folderPath) {
+                if (matchedVol != null) activeVolume = matchedVol;
+                openFolderPath(folderPath);
+            }
+            @Override public void onOpenQuickPeek(String path, boolean allowGoToLocation) {
+                quickPeekCtrl.openQuickPeek(modalCard, path, allowGoToLocation);
+            }
+            @Override public void onRemoveFavorite(String path) {
+                favoritePaths.remove(path);
+                prefs.setFavoritePaths(favoritePaths);
+                syncFavButtonIcon();
+                renderExplorer(false);
+                quickPanels.refreshFavoritesPanel();
+                showToast(strings.get("fav_removed"));
+            }
+            @Override public void onHideKeyboard() { MainActivity.this.hideKeyboard(); }
+            @Override public void onSyncBackgroundBlur() { MainActivity.this.syncBackgroundBlur(); }
+        });
+
+        fabModalsCtrl = new FabAndModalsController(this, theme, strings, repo, new FabAndModalsController.Host() {
+            @Override public LinearLayout getModalCard() { return modalCard; }
+            @Override public boolean isClipboardActive() { return MainActivity.this.isClipboardActive(); }
+            @Override public boolean isSelectMode() { return selectMode; }
+            @Override public void executeClipboardPaste() { MainActivity.this.executeClipboardPaste(); }
+            @Override public String resolveCreateTargetDir() { return MainActivity.this.resolveCreateTargetDir(); }
+            @Override public String shortFolderDisplayName(String dirPath) {
+                return MainActivity.this.shortFolderDisplayName(dirPath);
+            }
+            @Override public void showModalContent() { MainActivity.this.showModalContent(); }
+            @Override public void closeModal() { MainActivity.this.closeModal(); }
+            @Override public boolean isModalOpen() { return modalOpen; }
+            @Override public void showKeyboard(View target) { MainActivity.this.showKeyboard(target); }
+            @Override public void showToast(String msg) { MainActivity.this.showToast(msg); }
+            @Override public void refreshListing(boolean resetScroll) { MainActivity.this.refreshListing(resetScroll); }
+            @Override public boolean isStorageOpen() { return storageOpen; }
+            @Override public void triggerStorageScan() { MainActivity.this.triggerStorageScan(); }
+            @Override public void onDeleteConfirmed(List<String> paths) {
+                clearSelection();
+                AtomicBoolean cancelFlag = transferCtrl.beginCancellableOp();
+                repo.deleteItemsAsync(paths, cancelFlag, transferCtrl.getOperationListener());
+            }
+        });
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        captureShortcutIntent(intent);
+        if (hasPerm && pendingShortcutFolderPath != null) {
+            applyPendingShortcutFolderIfReady();
+        }
+    }
+
+    private void captureShortcutIntent(Intent intent) {
+        if (intent == null) return;
+        String target = intent.getStringExtra(EXTRA_OPEN_FOLDER_PATH);
+        if (target != null && !target.trim().isEmpty()) {
+            pendingShortcutFolderPath = target.trim();
+        }
+    }
+
+    private void applyPendingShortcutFolderIfReady() {
+        if (pendingShortcutFolderPath == null || volumes.isEmpty()) return;
+        String target = pendingShortcutFolderPath;
+        pendingShortcutFolderPath = null;
+        File dir = new File(target);
+        if (!dir.exists() || !dir.isDirectory()) return;
+
+        VolumeInfo matched = UiKit.findVolumeForPath(volumes, target);
+        if (matched != null) activeVolume = matched;
+
+        fabModalsCtrl.closeFabBubbles(false);
+        if (quickPeekCtrl.isFullscreenOpen()) quickPeekCtrl.closeFullscreenZoom();
+        if (modalOpen) closeModal();
+        if (quickPanels.isQsOpen()) quickPanels.closeQS();
+        if (quickPanels.isFavOpen()) quickPanels.closeFavorites();
+        if (settingsCtrl.isSettingsOpen()) settingsCtrl.closeSettings();
+        if (storageOpen) closeStorageScreen();
+        resetSearchBox();
+        activeCategory = null;
+        clearSelection();
+        currentPath = target;
+        refreshListing(true);
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        if (quickPeekCtrl != null) quickPeekCtrl.cancelActiveHash();
+        if (transferCtrl != null) transferCtrl.onDestroy();
+        if (repo != null) repo.shutdown();
+        if (thumbLoader != null) thumbLoader.shutdown();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        updatePermissionState(hasStoragePermission());
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        boolean changed = false;
+        boolean darkNow = (newConfig.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        if (darkNow != systemDark) {
+            systemDark = darkNow;
+            if ("system".equals(themeMode)) changed = true;
+        }
+        boolean localeChanged = false;
+        if ("system".equals(langMode)) {
+            String prev = strings.getEffectiveLang();
+            strings.resolve("system");
+            if (!prev.equals(strings.getEffectiveLang())) {
+                if (!strings.isLatinScript()) {
+                    titleFont = "serif";
+                    prefs.setTitleFont("serif");
+                }
+                localeChanged = true;
+                changed = true;
+            }
+        }
+        if (changed) {
+            resolveTheme();
+            applyThemeToAllViews();
+            if (localeChanged) loadVolumesAndRefresh(true);
+        }
+    }
+
+    // ============================================================
+    // WINDOW: EDGE-TO-EDGE & 120 HZ DISPLAY MODE REQUEST
+    // ============================================================
+    @SuppressWarnings("deprecation")
+    private void setupEdgeToEdgeAndHighRefreshRate() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            getWindow().setDecorFitsSystemWindows(false);
+        } else {
+            getWindow().getDecorView().setSystemUiVisibility(
+                    View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                            | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                            | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+        }
+        getWindow().setStatusBarColor(Color.TRANSPARENT);
+        getWindow().setNavigationBarColor(Color.TRANSPARENT);
+
+        try {
+            Display display = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                    ? getDisplay()
+                    : getWindowManager().getDefaultDisplay();
+            if (display != null) {
+                Display.Mode current = display.getMode();
+                Display.Mode[] modes = display.getSupportedModes();
+                Display.Mode best = current;
+                for (Display.Mode m : modes) {
+                    if (m.getPhysicalWidth() == current.getPhysicalWidth()
+                            && m.getPhysicalHeight() == current.getPhysicalHeight()
+                            && m.getRefreshRate() > best.getRefreshRate()) {
+                        best = m;
+                    }
+                }
+                WindowManager.LayoutParams lp = getWindow().getAttributes();
+                lp.preferredDisplayModeId = best.getModeId();
+                lp.preferredRefreshRate = best.getRefreshRate();
+                getWindow().setAttributes(lp);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private void updateSystemBarAppearance(boolean lightBackground) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            WindowInsetsController wic = getWindow().getInsetsController();
+            if (wic != null) {
+                int flag = lightBackground
+                        ? (WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                        | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS)
+                        : 0;
+                wic.setSystemBarsAppearance(flag,
+                        WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                                | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
+            }
+        } else {
+            int vis = getWindow().getDecorView().getSystemUiVisibility();
+            if (lightBackground) {
+                vis |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+            } else {
+                vis &= ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+            }
+            getWindow().getDecorView().setSystemUiVisibility(vis);
+        }
+    }
+
+    private boolean isSystemDarkNow() {
+        int uiMode = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+        return uiMode == Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    private boolean isEffectiveDark() {
+        if ("dark".equals(themeMode)) return true;
+        if ("light".equals(themeMode)) return false;
+        return systemDark;
+    }
+
+    private void loadPrefs() {
+        themeMode = prefs.getThemeMode();
+        accentKey = prefs.getAccentKey();
+        titleFont = prefs.getTitleFont();
+        bgMode = prefs.getBgMode();
+        viewMode = prefs.getViewMode();
+        sortBy = prefs.getSortBy();
+        sortDir = prefs.getSortDir();
+        showHidden = prefs.isShowHidden();
+        langMode = prefs.getLanguageMode();
+        favoritePaths = prefs.getFavoritePaths();
+        strings.resolve(langMode);
+        if (!strings.isLatinScript()) {
+            titleFont = "serif";
+            prefs.setTitleFont("serif");
+        }
+    }
+
+    private void resolveTheme() {
+        boolean dark = isEffectiveDark();
+        if (!dark && "amoled".equals(bgMode)) {
+            bgMode = "matte";
+            prefs.setBgMode("matte");
+        }
+        String effectiveFont = strings.isLatinScript() ? titleFont : "serif";
+        theme.resolve(dark, accentKey, bgMode, effectiveFont);
+    }
+
+    // ============================================================
+    // BUILD NATIVE UI HIERARCHY (EXACT Z-ORDER PRESERVED)
+    // ============================================================
+    private void buildUi() {
+        rootContainer = new FrameLayout(this);
+        rootContainer.setLayoutParams(new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // 1. Main Stage (Blurrable behind Quick Settings / Favorites / Modals)
+        mainStage = new FrameLayout(this);
+        rootContainer.addView(mainStage, UiKit.matchParent());
+
+        LinearLayout explorerColumn = new LinearLayout(this);
+        explorerColumn.setOrientation(LinearLayout.VERTICAL);
+        mainStage.addView(explorerColumn, UiKit.matchParent());
+
+        // Top Bar (Back/Cancel + Favorites + Search Pill + Quick Settings)
+        topBar = new LinearLayout(this);
+        topBar.setOrientation(LinearLayout.HORIZONTAL);
+        topBar.setGravity(Gravity.CENTER_VERTICAL);
+        explorerColumn.addView(topBar, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        backBtn = new ImageView(this);
+        backBtn.setScaleType(ImageView.ScaleType.CENTER);
+        backBtn.setVisibility(View.GONE);
+        backBtn.setOnClickListener(v -> {
+            if (isClipboardActive()) cancelClipboard();
+            else goUp();
+        });
+        LinearLayout.LayoutParams backLp = new LinearLayout.LayoutParams(dp(44), dp(44));
+        backLp.rightMargin = dp(6);
+        topBar.addView(backBtn, backLp);
+
+        favBtn = new ImageView(this);
+        favBtn.setScaleType(ImageView.ScaleType.CENTER);
+        favBtn.setOnClickListener(v -> quickPanels.openFavorites(favBtn));
+        LinearLayout.LayoutParams favLp = new LinearLayout.LayoutParams(dp(44), dp(44));
+        favLp.rightMargin = dp(6);
+        topBar.addView(favBtn, favLp);
+
+        searchPill = new LinearLayout(this);
+        searchPill.setOrientation(LinearLayout.HORIZONTAL);
+        searchPill.setGravity(Gravity.CENTER_VERTICAL);
+        searchPill.setPadding(dp(13), 0, dp(9), 0);
+        LinearLayout.LayoutParams pillLp = new LinearLayout.LayoutParams(0, dp(44), 1f);
+        pillLp.rightMargin = dp(6);
+        topBar.addView(searchPill, pillLp);
+
+        searchIconIv = new ImageView(this);
+        LinearLayout.LayoutParams siLp = new LinearLayout.LayoutParams(dp(16), dp(16));
+        siLp.rightMargin = dp(9);
+        searchPill.addView(searchIconIv, siLp);
+
+        searchInput = new EditText(this);
+        searchInput.setBackground(null);
+        searchInput.setSingleLine(true);
+        searchInput.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+        searchInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        searchInput.setPadding(0, 0, 0, 0);
+        searchInput.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(Editable s) {
+                if (suppressSearchEvent) return;
+                String q = s != null ? s.toString().trim() : "";
+                clearSearchBtn.setVisibility(q.isEmpty() ? View.GONE : View.VISIBLE);
+                if (pendingSearchRunnable != null) mainHandler.removeCallbacks(pendingSearchRunnable);
+                pendingSearchRunnable = () -> refreshListing(false);
+                mainHandler.postDelayed(pendingSearchRunnable, 200);
+            }
+        });
+        searchInput.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_SEARCH) {
+                hideKeyboard();
+                if (pendingSearchRunnable != null) mainHandler.removeCallbacks(pendingSearchRunnable);
+                refreshListing(false);
+                return true;
+            }
+            return false;
+        });
+        searchPill.addView(searchInput, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+
+        clearSearchBtn = new ImageView(this);
+        clearSearchBtn.setScaleType(ImageView.ScaleType.CENTER);
+        clearSearchBtn.setVisibility(View.GONE);
+        clearSearchBtn.setOnClickListener(v -> clearSearch());
+        searchPill.addView(clearSearchBtn, new LinearLayout.LayoutParams(dp(30), dp(30)));
+
+        qsBtn = new ImageView(this);
+        qsBtn.setScaleType(ImageView.ScaleType.CENTER);
+        qsBtn.setOnClickListener(v -> quickPanels.openQS());
+        topBar.addView(qsBtn, new LinearLayout.LayoutParams(dp(44), dp(44)));
+
+        // Main Recycled 120 Hz Explorer ListView
+        explorerList = new ListView(this);
+        explorerList.setDivider(null);
+        explorerList.setDividerHeight(0);
+        explorerList.setSelector(android.R.color.transparent);
+        explorerList.setVerticalScrollBarEnabled(false);
+        explorerList.setClipToPadding(false);
+        explorerList.setOverScrollMode(View.OVER_SCROLL_ALWAYS);
+        explorerList.setOnScrollListener(new AbsListView.OnScrollListener() {
+            @Override
+            public void onScrollStateChanged(AbsListView view, int scrollState) {
+                if (scrollState == SCROLL_STATE_TOUCH_SCROLL) {
+                    if (explorerAdapter != null) explorerAdapter.clearBubbleAnimFlag();
+                    if (searchInput.hasFocus()) {
+                        searchInput.clearFocus();
+                        hideKeyboard();
+                    }
+                }
+            }
+            @Override public void onScroll(AbsListView view, int first, int visible, int total) {}
+        });
+
+        explorerAdapter = new ExplorerAdapter(this, theme, thumbLoader, strings, new ExplorerAdapter.Callbacks() {
+            @Override public void onSwitchVolume(String volumeId) { switchVolume(volumeId); }
+            @Override public void onOpenStorageBreakdown() { openStorageScreen(); }
+            @Override public void onSelectCategory(String categoryId) { filterCategory(categoryId); }
+            @Override public void onBreadcrumbClick(String folderPath) { openFolderPath(folderPath); }
+            @Override public void onItemClick(FileItem item) { onExplorerItemClick(item); }
+            @Override public void onItemLongPress(FileItem item) { onExplorerItemLongPress(item); }
+            @Override public void onQuickPeekClick(FileItem item) {
+                quickPeekCtrl.openQuickPeek(modalCard, item.path, !getSearchQuery().isEmpty() || activeCategory != null);
+            }
+            @Override public void onToggleSelectClick(FileItem item) { toggleSelectPath(item.path); }
+        });
+        explorerList.setAdapter(explorerAdapter);
+        explorerColumn.addView(explorerList, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        buildSelectionBar();
+        fabModalsCtrl.buildFab(mainStage);
+
+        // 2. Storage Breakdown Sub-Screen
+        buildStorageScreen();
+
+        // 3. Extended Settings Sub-Screen
+        settingsCtrl.buildSettingsScreen(rootContainer);
+
+        // 4. Quick Settings, Favorites & Language Picker Focus Blur Overlays
+        quickPanels.buildOverlays(rootContainer);
+        settingsCtrl.buildLanguagePopup(rootContainer);
+
+        // 5. Bottom-Sheet Modal Overlay
+        buildModalOverlay();
+
+        // 6. Dot-Matrix Progress, Conflict Resolution & Fullscreen Zoom Overlays
+        transferCtrl.buildOverlays(rootContainer);
+        quickPeekCtrl.buildFullscreenOverlay(rootContainer);
+
+        // 7. First-Launch Permission Screen
+        buildPermissionScreen();
+
+        // 8. Floating Toast Pill
+        toastTv = new TextView(this);
+        toastTv.setVisibility(View.GONE);
+        toastTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        toastTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        toastTv.setSingleLine(true);
+        toastTv.setEllipsize(TextUtils.TruncateAt.END);
+        toastTv.setPadding(dp(18), dp(10), dp(18), dp(10));
+        toastTv.setElevation(dp(12));
+        FrameLayout.LayoutParams toastLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        rootContainer.addView(toastTv, toastLp);
+
+        setContentView(rootContainer);
+
+        rootContainer.setOnApplyWindowInsetsListener((v, insets) -> {
+            applyInsets(insets);
+            return insets;
+        });
+        applyLayoutInsets();
+    }
+
+    private void buildSelectionBar() {
+        selectionBar = new LinearLayout(this);
+        selectionBar.setOrientation(LinearLayout.VERTICAL);
+        selectionBar.setPadding(dp(14), dp(12), dp(14), dp(10));
+        selectionBar.setElevation(dp(12));
+        selectionBar.setVisibility(View.GONE);
+
+        LinearLayout hdr = new LinearLayout(this);
+        hdr.setOrientation(LinearLayout.HORIZONTAL);
+        hdr.setGravity(Gravity.CENTER_VERTICAL);
+        hdr.setPadding(dp(4), 0, dp(4), dp(8));
+
+        selectionCountTv = new TextView(this);
+        selectionCountTv.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        selectionCountTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        hdr.addView(selectionCountTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        selectionCancelBtn = new TextView(this);
+        selectionCancelBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        selectionCancelBtn.setPadding(dp(8), dp(2), dp(8), dp(2));
+        selectionCancelBtn.setOnClickListener(v -> clearSelection());
+        hdr.addView(selectionCancelBtn);
+        selectionBar.addView(hdr);
+
+        selectionActionsRow = new LinearLayout(this);
+        selectionActionsRow.setOrientation(LinearLayout.HORIZONTAL);
+        selectionBar.addView(selectionActionsRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
+        lp.leftMargin = dp(16);
+        lp.rightMargin = dp(16);
+        mainStage.addView(selectionBar, lp);
+    }
+
+    private void rebuildSelectionActions() {
+        selectionActionsRow.removeAllViews();
+        addSelAction(NFilesIcons.COPY, strings.get("copy"), theme.invText, () -> startClipboard("copy"));
+        addSelAction(NFilesIcons.MOVE, strings.get("move"), theme.invText, () -> startClipboard("move"));
+        addSelAction(NFilesIcons.ARCHIVE, strings.get("zip"), theme.invText, this::compressSelected);
+        addSelAction(NFilesIcons.SHARE, strings.get("share"), theme.invText, this::shareSelectedNative);
+        addSelAction(NFilesIcons.TRASH, strings.get("delete"), 0xFFFF453A, this::confirmDeleteSelected);
+    }
+
+    private void addSelAction(int iconId, String label, int color, Runnable action) {
+        LinearLayout btn = new LinearLayout(this);
+        btn.setOrientation(LinearLayout.VERTICAL);
+        btn.setGravity(Gravity.CENTER);
+        btn.setPadding(dp(2), dp(7), dp(2), dp(7));
+        btn.setBackground(ThemePalette.rippleMask(null, theme.ripple, dp(12)));
+        btn.setOnClickListener(v -> action.run());
+
+        ImageView iv = new ImageView(this);
+        iv.setImageDrawable(NFilesIcons.of(this, iconId, color, 17f));
+        btn.addView(iv, new LinearLayout.LayoutParams(dp(18), dp(18)));
+
+        TextView tv = new TextView(this);
+        tv.setText(label);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        tv.setTextColor(color);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tlp.topMargin = dp(4);
+        btn.addView(tv, tlp);
+
+        selectionActionsRow.addView(btn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+    }
+
+    private void buildStorageScreen() {
+        storageScreen = new FrameLayout(this);
+        storageScreen.setVisibility(View.GONE);
+        storageScreen.setClickable(true);
+
+        storageList = new ListView(this);
+        storageList.setDivider(null);
+        storageList.setDividerHeight(0);
+        storageList.setSelector(android.R.color.transparent);
+        storageList.setVerticalScrollBarEnabled(false);
+        storageList.setClipToPadding(false);
+        storageList.setOverScrollMode(View.OVER_SCROLL_ALWAYS);
+
+        storageAdapter = new StorageAdapter(this, theme, strings, new StorageAdapter.Callbacks() {
+            @Override public void onBackClick() { closeStorageScreen(); }
+            @Override public void onSliceSelected(int sliceIndex) {
+                activePieIndex = sliceIndex;
+                storageAdapter.update(activeVolume, storageLoading, storageReport, activePieIndex, true);
+            }
+            @Override public void onFileClick(FileItem item) {
+                quickPeekCtrl.openQuickPeek(modalCard, item.path, true);
+            }
+        });
+        storageList.setAdapter(storageAdapter);
+        storageScreen.addView(storageList, UiKit.matchParent());
+        rootContainer.addView(storageScreen, UiKit.matchParent());
+    }
+
+    private void buildModalOverlay() {
+        modalOverlay = new FrameLayout(this);
+        modalOverlay.setVisibility(View.GONE);
+        modalOverlay.setClickable(true);
+        modalOverlay.setOnClickListener(v -> closeModal());
+
+        modalCard = new LinearLayout(this);
+        modalCard.setOrientation(LinearLayout.VERTICAL);
+        modalCard.setPadding(dp(18), dp(18), dp(18), dp(18));
+        modalCard.setElevation(dp(16));
+        modalCard.setClickable(true);
+
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        lp.leftMargin = dp(12);
+        lp.rightMargin = dp(12);
+        modalOverlay.addView(modalCard, lp);
+
+        rootContainer.addView(modalOverlay, UiKit.matchParent());
+    }
+
+    private void buildPermissionScreen() {
+        permissionScreen = new FrameLayout(this);
+        permissionScreen.setVisibility(View.GONE);
+        permissionScreen.setClickable(true);
+        permissionScreen.setPadding(dp(22), dp(28), dp(22), dp(28));
+
+        permCard = new LinearLayout(this);
+        permCard.setOrientation(LinearLayout.VERTICAL);
+        permCard.setGravity(Gravity.CENTER_HORIZONTAL);
+        permCard.setPadding(dp(24), dp(28), dp(24), dp(26));
+
+        permIconCircle = new FrameLayout(this);
+        permIconIv = new ImageView(this);
+        permIconCircle.addView(permIconIv, new FrameLayout.LayoutParams(dp(26), dp(26), Gravity.CENTER));
+        permAccentDot = new View(this);
+        FrameLayout.LayoutParams dotLp = new FrameLayout.LayoutParams(dp(9), dp(9), Gravity.TOP | Gravity.END);
+        dotLp.topMargin = dp(13);
+        dotLp.rightMargin = dp(13);
+        permIconCircle.addView(permAccentDot, dotLp);
+        permCard.addView(permIconCircle, new LinearLayout.LayoutParams(dp(64), dp(64)));
+
+        permTitleTv = new TextView(this);
+        permTitleTv.setTypeface(Typeface.SERIF);
+        permTitleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 28);
+        permTitleTv.setText("NFiles");
+        LinearLayout.LayoutParams ptLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ptLp.topMargin = dp(16);
+        permCard.addView(permTitleTv, ptLp);
+
+        permDescTv = new TextView(this);
+        permDescTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        permDescTv.setGravity(Gravity.CENTER);
+        permDescTv.setLineSpacing(dp(3), 1f);
+        LinearLayout.LayoutParams pdLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        pdLp.topMargin = dp(12);
+        permCard.addView(permDescTv, pdLp);
+
+        permBadgeTv = new TextView(this);
+        permBadgeTv.setTypeface(Typeface.MONOSPACE);
+        permBadgeTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
+        permBadgeTv.setGravity(Gravity.CENTER);
+        permBadgeTv.setPadding(dp(14), dp(12), dp(14), dp(12));
+        LinearLayout.LayoutParams pbLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        pbLp.topMargin = dp(16);
+        permCard.addView(permBadgeTv, pbLp);
+
+        permActionBtn = new TextView(this);
+        permActionBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        permActionBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        permActionBtn.setGravity(Gravity.CENTER);
+        permActionBtn.setPadding(dp(20), dp(14), dp(20), dp(14));
+        permActionBtn.setOnClickListener(v -> requestStoragePermission());
+        LinearLayout.LayoutParams paLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        paLp.topMargin = dp(18);
+        permCard.addView(permActionBtn, paLp);
+
+        FrameLayout.LayoutParams cardLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER);
+        permissionScreen.addView(permCard, cardLp);
+        rootContainer.addView(permissionScreen, UiKit.matchParent());
+    }
+
+    // ============================================================
+    // INSETS APPLICATION
+    // ============================================================
+    @SuppressWarnings("deprecation")
+    private void applyInsets(WindowInsets insets) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            android.graphics.Insets sys = insets.getInsets(WindowInsets.Type.systemBars());
+            android.graphics.Insets ime = insets.getInsets(WindowInsets.Type.ime());
+            safeTopPx = Math.max(dp(24), sys.top);
+            safeBottomPx = Math.max(dp(12), sys.bottom);
+            imeBottomPx = Math.max(0, ime.bottom);
+        } else {
+            safeTopPx = Math.max(dp(24), insets.getSystemWindowInsetTop());
+            safeBottomPx = Math.max(dp(12), insets.getSystemWindowInsetBottom());
+            imeBottomPx = 0;
+        }
+        applyLayoutInsets();
+    }
+
+    private void applyLayoutInsets() {
+        topBar.setPadding(dp(16), safeTopPx + dp(8), dp(16), dp(10));
+        explorerList.setPadding(0, dp(2), 0, safeBottomPx + dp(96));
+        storageList.setPadding(0, safeTopPx, 0, safeBottomPx + dp(28));
+
+        FrameLayout.LayoutParams selLp = (FrameLayout.LayoutParams) selectionBar.getLayoutParams();
+        selLp.bottomMargin = safeBottomPx + dp(14);
+        selectionBar.setLayoutParams(selLp);
+
+        FrameLayout.LayoutParams mLp = (FrameLayout.LayoutParams) modalCard.getLayoutParams();
+        mLp.bottomMargin = Math.max(safeBottomPx, imeBottomPx) + dp(12);
+        modalCard.setLayoutParams(mLp);
+
+        FrameLayout.LayoutParams tLp = (FrameLayout.LayoutParams) toastTv.getLayoutParams();
+        tLp.topMargin = safeTopPx + dp(14);
+        toastTv.setLayoutParams(tLp);
+
+        fabModalsCtrl.applyInsets(safeBottomPx);
+        quickPanels.applyInsets(safeTopPx, safeBottomPx);
+        settingsCtrl.applyInsets(safeTopPx, safeBottomPx);
+        transferCtrl.applyInsets(safeBottomPx);
+        quickPeekCtrl.applyFullscreenInsets(safeTopPx, safeBottomPx);
+    }
+
+    // ============================================================
+    // APPLY NFILES THEME & ACTIVE LANGUAGE TO ALL NATIVE VIEWS
+    // ============================================================
+    private void applyThemeToAllViews() {
+        updateSystemBarAppearance(!theme.dark);
+        Drawable rootBg = theme.createRootBackground(this);
+        rootContainer.setBackground(rootBg);
+        storageScreen.setBackground(theme.createRootBackground(this));
+        permissionScreen.setBackground(theme.createRootBackground(this));
+
+        favBtn.setContentDescription(strings.get("favorites_header"));
+        syncFavButtonIcon();
+        favBtn.setBackground(ThemePalette.rippleOval(
+                ThemePalette.oval(theme.surface, dp(1), theme.border), theme.ripple));
+
+        searchPill.setBackground(ThemePalette.rounded(theme.surface, dp(99), dp(1), theme.border));
+        searchIconIv.setImageDrawable(NFilesIcons.of(this, NFilesIcons.SEARCH, theme.muted, 16f));
+        searchInput.setHint(strings.get("search_hint"));
+        searchInput.setTextColor(theme.text);
+        searchInput.setHintTextColor(theme.muted);
+        clearSearchBtn.setImageDrawable(NFilesIcons.of(this, NFilesIcons.CLOSE, theme.muted, 14f));
+        clearSearchBtn.setBackground(ThemePalette.rippleOval(null, theme.ripple));
+
+        qsBtn.setContentDescription(strings.get("qs_header"));
+        qsBtn.setImageDrawable(NFilesIcons.of(this, NFilesIcons.SLIDERS, theme.text, 18f));
+        qsBtn.setBackground(ThemePalette.rippleOval(
+                ThemePalette.oval(theme.surface, dp(1), theme.border), theme.ripple));
+
+        syncClipboardVisuals(false);
+        fabModalsCtrl.applyTheme();
+        quickPanels.applyTheme();
+
+        selectionBar.setBackground(ThemePalette.rounded(theme.invBg, dp(26), 0, 0));
+        selectionCountTv.setTextColor(theme.invText);
+        selectionCancelBtn.setText(strings.get("cancel"));
+        selectionCancelBtn.setTextColor(theme.invText);
+        selectionCancelBtn.setAlpha(0.82f);
+        rebuildSelectionActions();
+
+        transferCtrl.applyTheme();
+        quickPeekCtrl.applyTheme();
+        settingsCtrl.applyTheme();
+
+        modalOverlay.setBackgroundColor(theme.scrim);
+        modalCard.setBackground(ThemePalette.rounded(theme.surface, dp(28), dp(1), theme.border));
+
+        permCard.setBackground(ThemePalette.rounded(theme.surface, dp(30), dp(1), theme.border));
+        permIconCircle.setBackground(ThemePalette.oval(theme.invBg, 0, 0));
+        permIconIv.setImageDrawable(NFilesIcons.of(this, NFilesIcons.FOLDER, theme.invText, 26f));
+        permAccentDot.setBackground(ThemePalette.oval(theme.accent, 0, 0));
+        permTitleTv.setTextColor(theme.text);
+        permDescTv.setText(strings.get("perm_desc"));
+        permDescTv.setTextColor(theme.muted);
+        permBadgeTv.setText(strings.get("perm_badge"));
+        permBadgeTv.setTextColor(theme.muted);
+        permBadgeTv.setBackground(ThemePalette.rounded(theme.surface2, dp(18), 0, 0));
+        permActionBtn.setText(strings.get("perm_cta"));
+        permActionBtn.setTextColor(theme.accentOn);
+        permActionBtn.setBackground(ThemePalette.rippleMask(ThemePalette.rounded(theme.accent, dp(99), 0, 0), theme.ripple, dp(99)));
+
+        toastTv.setBackground(ThemePalette.rounded(theme.invBg, dp(99), 0, 0));
+        toastTv.setTextColor(theme.invText);
+
+        renderExplorer(false);
+        if (storageOpen) {
+            storageAdapter.update(activeVolume, storageLoading, storageReport, activePieIndex, false);
+        }
+    }
+
+    // ============================================================
+    // GPU RENDER EFFECT BLUR (Android 12+ / API 31+)
+    // ============================================================
+    private void syncBackgroundBlur() {
+        boolean shouldBlur = quickPanels.isQsOpen() || quickPanels.isFavOpen() || modalOpen
+                || settingsCtrl.isLangPopupOpen() || transferCtrl.isProgressOpen()
+                || transferCtrl.isConflictOpen() || quickPeekCtrl.isFullscreenOpen();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            RenderEffect fx = shouldBlur
+                    ? RenderEffect.createBlurEffect(dp(14), dp(14), Shader.TileMode.CLAMP)
+                    : null;
+            mainStage.setRenderEffect(fx);
+            storageScreen.setRenderEffect(storageOpen ? fx : null);
+            settingsCtrl.setRenderEffect(fx);
+        }
+    }
+
+    // ============================================================
+    // PERMISSIONS (Minimal Storage Only)
+    // ============================================================
+    private boolean hasStoragePermission() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            return Environment.isExternalStorageManager();
+        }
+        return checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+                && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void requestStoragePermission() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                Intent intent = new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION);
+                intent.setData(Uri.parse("package:" + getPackageName()));
+                startActivity(intent);
+            } catch (Exception e) {
+                Intent intent = new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION);
+                startActivity(intent);
+            }
+        } else {
+            requestPermissions(new String[]{
+                    Manifest.permission.READ_EXTERNAL_STORAGE,
+                    Manifest.permission.WRITE_EXTERNAL_STORAGE
+            }, REQ_LEGACY_STORAGE);
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_LEGACY_STORAGE) {
+            updatePermissionState(hasStoragePermission());
+        }
+    }
+
+    private void updatePermissionState(boolean granted) {
+        hasPerm = granted;
+        permissionScreen.setVisibility(hasPerm ? View.GONE : View.VISIBLE);
+        if (hasPerm) {
+            loadVolumesAndRefresh(true);
+        }
+    }
+
+    // ============================================================
+    // EXPLORER DATA LOADING, SORTING & NAVIGATION
+    // ============================================================
+    private void loadVolumesAndRefresh(boolean keepPath) {
+        if (!hasPerm) return;
+        repo.loadVolumesAsync(list -> {
+            volumes = list != null ? list : new ArrayList<>();
+            if (volumes.isEmpty()) return;
+            if (activeVolume == null) {
+                activeVolume = volumes.get(0);
+            } else {
+                VolumeInfo matched = null;
+                for (VolumeInfo v : volumes) {
+                    if (v.id.equals(activeVolume.id)) {
+                        matched = v;
+                        break;
+                    }
+                }
+                activeVolume = matched != null ? matched : volumes.get(0);
+            }
+            if (pendingShortcutFolderPath != null) {
+                applyPendingShortcutFolderIfReady();
+                return;
+            }
+            if (!keepPath || currentPath == null || currentPath.isEmpty()) {
+                currentPath = activeVolume.rootPath;
+            }
+            refreshListing(false);
+        });
+    }
+
+    private void refreshListing(boolean resetScroll) {
+        if (!hasPerm || activeVolume == null) return;
+        String q = getSearchQuery();
+        clearSearchBtn.setVisibility(q.isEmpty() ? View.GONE : View.VISIBLE);
+        int seq = repo.nextQuerySeq();
+
+        if (!q.isEmpty()) {
+            listingLoading = true;
+            listingLoadingLabel = strings.get("loading_search");
+            renderExplorer(false);
+            repo.searchFilesAsync(activeVolume.rootPath, q, showHidden, seq, items -> {
+                listingLoading = false;
+                currentItems = items;
+                renderExplorer(false);
+                if (resetScroll) explorerList.setSelection(0);
+            });
+            return;
+        }
+
+        if (activeCategory != null) {
+            listingLoading = true;
+            listingLoadingLabel = strings.get("loading_category");
+            renderExplorer(false);
+            repo.listCategoryAsync(activeVolume.rootPath, activeCategory, showHidden, seq, items -> {
+                listingLoading = false;
+                currentItems = items;
+                renderExplorer(false);
+                if (resetScroll) explorerList.setSelection(0);
+            });
+            return;
+        }
+
+        listingLoading = false;
+        repo.listDirectoryAsync(currentPath, showHidden, seq, items -> {
+            listingLoading = false;
+            currentItems = items;
+            renderExplorer(false);
+            if (pendingRevealPath != null) {
+                int pos = explorerAdapter.findRowPositionForPath(pendingRevealPath);
+                pendingRevealPath = null;
+                if (pos >= 0) {
+                    explorerList.post(() -> explorerList.setSelectionFromTop(pos, dp(104)));
+                } else if (resetScroll) {
+                    explorerList.setSelection(0);
+                }
+            } else if (resetScroll) {
+                explorerList.setSelection(0);
+            }
+        });
+    }
+
+    private String getSearchQuery() {
+        CharSequence cs = searchInput.getText();
+        return cs != null ? cs.toString().trim() : "";
+    }
+
+    private void resetSearchBox() {
+        if (pendingSearchRunnable != null) mainHandler.removeCallbacks(pendingSearchRunnable);
+        suppressSearchEvent = true;
+        searchInput.setText("");
+        searchInput.clearFocus();
+        suppressSearchEvent = false;
+        clearSearchBtn.setVisibility(View.GONE);
+        hideKeyboard();
+    }
+
+    private void clearSearch() {
+        resetSearchBox();
+        refreshListing(true);
+    }
+
+    private void switchVolume(String id) {
+        for (VolumeInfo v : volumes) {
+            if (v.id.equals(id)) {
+                resetSearchBox();
+                activeVolume = v;
+                currentPath = v.rootPath;
+                activeCategory = null;
+                selectMode = false;
+                selectedPaths.clear();
+                clearHighlight();
+                refreshListing(true);
+                return;
+            }
+        }
+    }
+
+    private void openFolderPath(String path) {
+        resetSearchBox();
+        activeCategory = null;
+        currentPath = path;
+        selectMode = false;
+        selectedPaths.clear();
+        clearHighlight();
+        refreshListing(true);
+    }
+
+    private void goToItemLocation(String parentPath, String targetPath) {
+        if (parentPath == null || parentPath.isEmpty()) return;
+        closeModal();
+        if (storageOpen) {
+            storageOpen = false;
+            storageScreen.animate().cancel();
+            storageScreen.setVisibility(View.GONE);
+            storageScreen.setAlpha(1f);
+            storageScreen.setTranslationY(0f);
+            syncBackgroundBlur();
+        }
+        VolumeInfo matched = UiKit.findVolumeForPath(volumes, parentPath);
+        if (matched != null) activeVolume = matched;
+
+        resetSearchBox();
+        activeCategory = null;
+        selectMode = false;
+        selectedPaths.clear();
+        currentPath = parentPath;
+        pendingRevealPath = targetPath;
+        highlightPath = targetPath;
+        if (clearHighlightRunnable != null) mainHandler.removeCallbacks(clearHighlightRunnable);
+        clearHighlightRunnable = () -> {
+            highlightPath = null;
+            renderExplorer(false);
+        };
+        mainHandler.postDelayed(clearHighlightRunnable, 2200);
+        refreshListing(false);
+    }
+
+    private void clearHighlight() {
+        if (clearHighlightRunnable != null) mainHandler.removeCallbacks(clearHighlightRunnable);
+        highlightPath = null;
+        pendingRevealPath = null;
+    }
+
+    private void filterCategory(String catId) {
+        resetSearchBox();
+        activeCategory = catId.equals(activeCategory) ? null : catId;
+        selectMode = false;
+        selectedPaths.clear();
+        clearHighlight();
+        refreshListing(true);
+    }
+
+    private void goUp() {
+        if (!getSearchQuery().isEmpty()) {
+            clearSearch();
+            return;
+        }
+        if (activeCategory != null) {
+            activeCategory = null;
+            refreshListing(true);
+            return;
+        }
+        if (activeVolume == null || currentPath.equals(activeVolume.rootPath)) return;
+        int slash = currentPath.lastIndexOf('/');
+        String parent = slash > 0 ? currentPath.substring(0, slash) : activeVolume.rootPath;
+        currentPath = parent.startsWith(activeVolume.rootPath) ? parent : activeVolume.rootPath;
+        selectMode = false;
+        selectedPaths.clear();
+        clearHighlight();
+        refreshListing(true);
+    }
+
+    private void renderExplorer(boolean triggerBubbleAnim) {
+        if (activeVolume == null) return;
+        String q = getSearchQuery();
+        boolean isRoot = q.isEmpty() && activeCategory == null && currentPath.equals(activeVolume.rootPath);
+        boolean showLocation = !q.isEmpty() || activeCategory != null;
+
+        syncClipboardVisuals(false);
+
+        boolean hasSel = !selectedPaths.isEmpty();
+        updateSelectionBarVisibility(hasSel);
+        fabModalsCtrl.setFabVisible(!hasSel && !settingsCtrl.isSettingsOpen() && !storageOpen);
+        if (hasSel) {
+            selectionCountTv.setText(strings.fmt("selected_count", selectedPaths.size()));
+        }
+
+        List<FileItem> sorted = new ArrayList<>(currentItems);
+        final int dirMul = "asc".equals(sortDir) ? 1 : -1;
+        Comparator<FileItem> cmp = (a, b) -> {
+            if (a.isDir != b.isDir) return a.isDir ? -1 : 1;
+            if ("date".equals(sortBy)) return Long.compare(a.modified, b.modified) * dirMul;
+            if ("size".equals(sortBy)) return Long.compare(a.sizeBytes, b.sizeBytes) * dirMul;
+            if ("type".equals(sortBy)) {
+                String ta = !a.ext.isEmpty() ? a.ext : a.type;
+                String tb = !b.ext.isEmpty() ? b.ext : b.type;
+                int c = ta.compareToIgnoreCase(tb) * dirMul;
+                if (c != 0) return c;
+            }
+            return a.name.compareToIgnoreCase(b.name) * dirMul;
+        };
+        Collections.sort(sorted, cmp);
+
+        String currName;
+        if (currentPath.equals(activeVolume.rootPath)) {
+            currName = strings.get("files_title");
+        } else {
+            int slash = currentPath.lastIndexOf('/');
+            currName = slash >= 0 && slash + 1 < currentPath.length()
+                    ? currentPath.substring(slash + 1)
+                    : strings.get("files_title");
+        }
+        String pageTitle = !q.isEmpty()
+                ? strings.get("search_title")
+                : (activeCategory != null ? strings.categoryLabel(activeCategory) : currName);
+
+        explorerAdapter.updateState(
+                volumes,
+                activeVolume,
+                currentPath,
+                pageTitle,
+                isRoot,
+                showLocation,
+                listingLoading,
+                listingLoadingLabel,
+                q,
+                "grid".equals(viewMode),
+                selectMode,
+                triggerBubbleAnim,
+                highlightPath,
+                sorted,
+                selectedPaths,
+                favoritePaths
+        );
+    }
+
+    // ============================================================
+    // REAL DESTINATION COPY / MOVE CLIPBOARD MODE
+    // ============================================================
+    private boolean isClipboardActive() {
+        return clipboardMode != null && !clipboardPaths.isEmpty();
+    }
+
+    private void startClipboard(String mode) {
+        if (selectedPaths.isEmpty()) return;
+        clipboardMode = mode;
+        clipboardPaths.clear();
+        clipboardPaths.addAll(selectedPaths);
+        selectMode = false;
+        selectedPaths.clear();
+        if (!getSearchQuery().isEmpty() || activeCategory != null) {
+            resetSearchBox();
+            activeCategory = null;
+            refreshListing(true);
+        } else {
+            renderExplorer(false);
+        }
+        syncClipboardVisuals(true);
+        int n = clipboardPaths.size();
+        showToast(strings.fmt("move".equals(mode) ? "clipboard_move_toast" : "clipboard_copy_toast", n));
+    }
+
+    private void cancelClipboard() {
+        if (!isClipboardActive()) return;
+        clipboardMode = null;
+        clipboardPaths.clear();
+        syncClipboardVisuals(true);
+        showToast(strings.get("action_cancelled"));
+    }
+
+    private void executeClipboardPaste() {
+        if (!isClipboardActive() || activeVolume == null) return;
+        if (!getSearchQuery().isEmpty() || activeCategory != null) {
+            showToast(strings.get("paste_open_folder_warn"));
+            return;
+        }
+        boolean isMove = "move".equals(clipboardMode);
+        List<String> itemsToProcess = new ArrayList<>(clipboardPaths);
+        String dest = currentPath != null && !currentPath.isEmpty() ? currentPath : activeVolume.rootPath;
+
+        clipboardMode = null;
+        clipboardPaths.clear();
+        syncClipboardVisuals(true);
+        AtomicBoolean cancelFlag = transferCtrl.beginCancellableOp();
+        repo.copyOrMoveAsync(isMove, itemsToProcess, dest, formatDestLabel(dest),
+                cancelFlag, transferCtrl.getConflictCallback(), transferCtrl.getOperationListener());
+    }
+
+    private void syncClipboardVisuals(boolean animate) {
+        boolean active = isClipboardActive();
+        String q = getSearchQuery();
+        boolean isRoot = activeVolume == null
+                || (q.isEmpty() && activeCategory == null && currentPath.equals(activeVolume.rootPath));
+
+        if (active) {
+            backBtn.setVisibility(View.VISIBLE);
+            backBtn.setContentDescription(strings.get("cancel"));
+            backBtn.setImageDrawable(NFilesIcons.of(this, NFilesIcons.CLOSE, theme.accentText, 16f));
+            backBtn.setBackground(ThemePalette.rippleOval(
+                    ThemePalette.oval(theme.surface, dp(1.5f), theme.accent), theme.ripple));
+        } else {
+            backBtn.setVisibility(isRoot ? View.GONE : View.VISIBLE);
+            backBtn.setContentDescription(strings.get("files_title"));
+            backBtn.setImageDrawable(NFilesIcons.of(this, NFilesIcons.BACK, theme.text, 18f));
+            backBtn.setBackground(ThemePalette.rippleOval(
+                    ThemePalette.oval(theme.surface, dp(1), theme.border), theme.ripple));
+        }
+
+        fabModalsCtrl.syncFabVisuals(active, clipboardPaths.size(), animate);
+
+        if (animate && backBtn.getVisibility() == View.VISIBLE) {
+            backBtn.setScaleX(0.75f);
+            backBtn.setScaleY(0.75f);
+            backBtn.animate().scaleX(1f).scaleY(1f).setDuration(200).setInterpolator(UiKit.QS_SPRING).start();
+        }
+    }
+
+    private void updateSelectionBarVisibility(boolean visible) {
+        if (visible) fabModalsCtrl.closeFabBubbles(false);
+        if (visible && selectionBar.getVisibility() != View.VISIBLE) {
+            selectionBar.animate().cancel();
+            selectionBar.animate().withEndAction(null);
+            selectionBar.setTranslationY(dp(40));
+            selectionBar.setAlpha(0f);
+            selectionBar.setVisibility(View.VISIBLE);
+            selectionBar.animate()
+                    .translationY(0f).alpha(1f)
+                    .setDuration(220)
+                    .setInterpolator(UiKit.EASE_OUT)
+                    .start();
+        } else if (!visible && selectionBar.getVisibility() == View.VISIBLE) {
+            selectionBar.animate()
+                    .translationY(dp(36)).alpha(0f)
+                    .setDuration(160)
+                    .withEndAction(() -> selectionBar.setVisibility(View.GONE))
+                    .start();
+        }
+    }
+
+    // ============================================================
+    // LONG-PRESS MULTI-SELECTION & ITEM INTERACTIONS
+    // ============================================================
+    private void onExplorerItemClick(FileItem item) {
+        if (selectMode) {
+            toggleSelectPath(item.path);
+            return;
+        }
+        hideKeyboard();
+        if (item.isDir) {
+            openFolderPath(item.path);
+        } else {
+            quickPeekCtrl.openQuickPeek(modalCard, item.path, !getSearchQuery().isEmpty() || activeCategory != null);
+        }
+    }
+
+    private void onExplorerItemLongPress(FileItem item) {
+        boolean entering = !selectMode;
+        selectMode = true;
+        selectedPaths.add(item.path);
+        renderExplorer(entering);
+    }
+
+    private void toggleSelectPath(String path) {
+        if (selectedPaths.contains(path)) selectedPaths.remove(path);
+        else selectedPaths.add(path);
+        if (selectedPaths.isEmpty()) selectMode = false;
+        renderExplorer(false);
+    }
+
+    private void clearSelection() {
+        selectMode = false;
+        selectedPaths.clear();
+        renderExplorer(false);
+    }
+
+    private void syncFavButtonIcon() {
+        boolean hasFavs = !favoritePaths.isEmpty();
+        favBtn.setImageDrawable(NFilesIcons.of(this,
+                hasFavs ? NFilesIcons.STAR_FILLED : NFilesIcons.STAR_OUTLINE,
+                hasFavs ? theme.accentText : theme.text, 18f));
+    }
+
+    private boolean toggleFavoritePath(String path) {
+        boolean added;
+        if (favoritePaths.contains(path)) {
+            favoritePaths.remove(path);
+            added = false;
+        } else {
+            favoritePaths.add(path);
+            added = true;
+        }
+        prefs.setFavoritePaths(favoritePaths);
+        syncFavButtonIcon();
+        renderExplorer(false);
+        if (quickPanels.isFavOpen()) quickPanels.refreshFavoritesPanel();
+        showToast(strings.get(added ? "fav_added" : "fav_removed"));
+        return added;
+    }
+
+    // ============================================================
+    // STORAGE BREAKDOWN & PREFERENCE MUTATIONS
+    // ============================================================
+    private void openStorageScreen() {
+        if (activeVolume == null) return;
+        quickPanels.closeQS();
+        clearSelection();
+        storageOpen = true;
+        activePieIndex = 0;
+        fabModalsCtrl.setFabVisible(false);
+        storageScreen.animate().cancel();
+        storageScreen.animate().withEndAction(null);
+        storageScreen.setAlpha(0f);
+        storageScreen.setTranslationY(dp(22));
+        storageScreen.setVisibility(View.VISIBLE);
+        storageScreen.animate()
+                .alpha(1f).translationY(0f)
+                .setDuration(230)
+                .setInterpolator(UiKit.EASE_OUT)
+                .start();
+        triggerStorageScan();
+    }
+
+    private void closeStorageScreen() {
+        if (!storageOpen) return;
+        storageOpen = false;
+        storageScreen.animate()
+                .alpha(0f).translationY(dp(18))
+                .setDuration(170)
+                .setInterpolator(UiKit.EASE_OUT)
+                .withEndAction(() -> {
+                    storageScreen.setVisibility(View.GONE);
+                    if (!settingsCtrl.isSettingsOpen() && selectedPaths.isEmpty()) fabModalsCtrl.setFabVisible(true);
+                })
+                .start();
+    }
+
+    private void triggerStorageScan() {
+        if (activeVolume == null) return;
+        storageLoading = true;
+        storageAdapter.update(activeVolume, true, storageReport, activePieIndex, false);
+        repo.scanLargestFilesAsync(activeVolume.rootPath, showHidden, report -> {
+            storageLoading = false;
+            storageReport = report;
+            if (storageOpen) {
+                storageAdapter.update(activeVolume, false, storageReport, activePieIndex, true);
+            }
+        });
+    }
+
+    private void setLanguageMode(String id) {
+        boolean wasDotMatrix = "dotmatrix".equals(titleFont);
+        langMode = id;
+        prefs.setLanguageMode(id);
+        strings.resolve(id);
+        boolean autoSwitchedToSerif = false;
+        if (!strings.isLatinScript()) {
+            if (wasDotMatrix) autoSwitchedToSerif = true;
+            titleFont = "serif";
+            prefs.setTitleFont("serif");
+        }
+        resolveTheme();
+        applyThemeToAllViews();
+        loadVolumesAndRefresh(true);
+        settingsCtrl.closeLanguagePopup();
+        if (autoSwitchedToSerif) {
+            showToast(strings.get("font_sub_locked"));
+        }
+    }
+
+    private void setThemeMode(String m) {
+        themeMode = m;
+        prefs.setThemeMode(m);
+        resolveTheme();
+        applyThemeToAllViews();
+    }
+
+    private void setAccentKey(String k) {
+        accentKey = k;
+        prefs.setAccentKey(k);
+        resolveTheme();
+        applyThemeToAllViews();
+    }
+
+    private void setTitleFont(String f) {
+        if ("dotmatrix".equals(f) && !strings.isLatinScript()) {
+            showToast(strings.get("dotmatrix_latin_only_warn"));
+            return;
+        }
+        titleFont = f;
+        prefs.setTitleFont(f);
+        resolveTheme();
+        applyThemeToAllViews();
+    }
+
+    private void setBgMode(String b) {
+        if ("amoled".equals(b) && !theme.dark) return;
+        bgMode = b;
+        prefs.setBgMode(b);
+        resolveTheme();
+        applyThemeToAllViews();
+    }
+
+    private void toggleViewMode() {
+        viewMode = "list".equals(viewMode) ? "grid" : "list";
+        prefs.setViewMode(viewMode);
+        applyThemeToAllViews();
+    }
+
+    private void toggleHiddenQuick() {
+        showHidden = !showHidden;
+        prefs.setShowHidden(showHidden);
+        showToast(strings.get(showHidden ? "hidden_toast_on" : "hidden_toast_off"));
+        applyThemeToAllViews();
+        refreshListing(false);
+    }
+
+    private void setSortBy(String field) {
+        if (field.equals(sortBy)) {
+            toggleSortDir();
+        } else {
+            sortBy = field;
+            prefs.setSortBy(field);
+            applyThemeToAllViews();
+        }
+    }
+
+    private void toggleSortDir() {
+        sortDir = "asc".equals(sortDir) ? "desc" : "asc";
+        prefs.setSortDir(sortDir);
+        applyThemeToAllViews();
+    }
+
+    // ============================================================
+    // MODAL SHEET PRESENTATION & BATCH FILE ACTIONS
+    // ============================================================
+    private void showModalContent() {
+        hideKeyboard();
+        modalOpen = true;
+        syncBackgroundBlur();
+        UiKit.animateSheetIn(modalOverlay, modalCard, 60);
+    }
+
+    private void closeModal() {
+        if (!modalOpen) return;
+        quickPeekCtrl.cancelActiveHash();
+        modalOpen = false;
+        hideKeyboard();
+        syncBackgroundBlur();
+        UiKit.animateSheetOut(modalOverlay, modalCard, 40);
+    }
+
+    private String resolveCreateTargetDir() {
+        if (currentPath != null && !currentPath.isEmpty()) return currentPath;
+        if (activeVolume != null && activeVolume.rootPath != null) return activeVolume.rootPath;
+        return "";
+    }
+
+    private String shortFolderDisplayName(String dirPath) {
+        if (dirPath == null || dirPath.isEmpty()) return "/";
+        if (activeVolume != null && dirPath.equals(activeVolume.rootPath)) return activeVolume.tag;
+        int sl = dirPath.lastIndexOf('/');
+        return sl >= 0 && sl < dirPath.length() - 1 ? "/" + dirPath.substring(sl + 1) : dirPath;
+    }
+
+    private void compressSelected() {
+        if (selectedPaths.isEmpty()) return;
+        List<String> list = new ArrayList<>(selectedPaths);
+        String zipName;
+        if (list.size() == 1) {
+            String p = list.get(0);
+            String base = p.substring(p.lastIndexOf('/') + 1).replaceFirst("\\.[^.]+$", "");
+            zipName = base + ".zip";
+        } else {
+            zipName = "Archive_" + list.size() + "_items.zip";
+        }
+        clearSelection();
+        AtomicBoolean cancelFlag = transferCtrl.beginCancellableOp();
+        repo.compressToZipAsync(list, currentPath, zipName, formatDestLabel(currentPath),
+                cancelFlag, transferCtrl.getOperationListener());
+    }
+
+    private void shareSelectedNative() {
+        List<String> list = new ArrayList<>(selectedPaths);
+        clearSelection();
+        String res = repo.shareFilesNative(this, list);
+        if (!"OK".equals(res)) showToast(res);
+    }
+
+    private void confirmDeleteSelected() {
+        List<String> list = new ArrayList<>(selectedPaths);
+        fabModalsCtrl.showDeleteConfirmModal(
+                modalCard,
+                strings.fmt("delete_multi_title", list.size()),
+                strings.get("delete_multi_desc"),
+                list
+        );
+    }
+
+    private void confirmDeleteSingle(String path) {
+        String name = path.substring(path.lastIndexOf('/') + 1);
+        fabModalsCtrl.showDeleteConfirmModal(
+                modalCard,
+                strings.fmt("delete_single_title", name),
+                strings.get("delete_single_desc"),
+                Collections.singletonList(path)
+        );
+    }
+
+    private String formatDestLabel(String dirPath) {
+        if (dirPath == null || dirPath.isEmpty()) return "";
+        if (activeVolume != null && activeVolume.rootPath != null && dirPath.startsWith(activeVolume.rootPath)) {
+            String sub = dirPath.substring(activeVolume.rootPath.length());
+            return "→ " + (sub.isEmpty() ? "/" : sub);
+        }
+        return "→ " + dirPath;
+    }
+
+    private void copyToClipboard(String label, String text, String toastMsg) {
+        try {
+            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null && text != null) {
+                cm.setPrimaryClip(ClipData.newPlainText(label, text));
+                if (toastMsg != null && !toastMsg.isEmpty()) showToast(toastMsg);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    // ============================================================
+    // BACK NAVIGATION
+    // ============================================================
+    @Override
+    @SuppressWarnings("deprecation")
+    public void onBackPressed() {
+        if (quickPeekCtrl.isFullscreenOpen()) { quickPeekCtrl.closeFullscreenZoom(); return; }
+        if (transferCtrl.isConflictOpen()) { transferCtrl.cancelPendingConflict(); return; }
+        if (transferCtrl.isProgressOpen()) { return; }
+        if (settingsCtrl.isLangPopupOpen()) { settingsCtrl.closeLanguagePopup(); return; }
+        if (modalOpen) { closeModal(); return; }
+        if (quickPanels.isQsOpen()) { quickPanels.closeQS(); return; }
+        if (quickPanels.isFavOpen()) { quickPanels.closeFavorites(); return; }
+        if (settingsCtrl.isSettingsOpen()) { settingsCtrl.closeSettings(); return; }
+        if (storageOpen) { closeStorageScreen(); return; }
+        if (fabModalsCtrl.isFabBubblesOpen()) { fabModalsCtrl.closeFabBubbles(true); return; }
+        if (selectMode || !selectedPaths.isEmpty()) { clearSelection(); return; }
+        if (!getSearchQuery().isEmpty()) { clearSearch(); return; }
+        if (activeCategory != null) { activeCategory = null; refreshListing(true); return; }
+        if (activeVolume != null && !currentPath.equals(activeVolume.rootPath)) { goUp(); return; }
+        if (isClipboardActive()) { cancelClipboard(); return; }
+        super.onBackPressed();
+    }
+
+    // ============================================================
+    // UI HELPERS
+    // ============================================================
+    private void showToast(String msg) {
+        toastTv.setText(msg);
+        toastTv.animate().cancel();
+        toastTv.animate().withEndAction(null);
+        toastTv.setAlpha(0f);
+        toastTv.setTranslationY(-dp(8));
+        toastTv.setVisibility(View.VISIBLE);
+        toastTv.animate().alpha(1f).translationY(0f).setDuration(180).start();
+        if (pendingToastHide != null) mainHandler.removeCallbacks(pendingToastHide);
+        pendingToastHide = () -> toastTv.animate()
+                .alpha(0f).translationY(-dp(6)).setDuration(180)
+                .withEndAction(() -> toastTv.setVisibility(View.GONE))
+                .start();
+        mainHandler.postDelayed(pendingToastHide, 2300);
+    }
+
+    private void hideKeyboard() {
+        View focus = getCurrentFocus();
+        if (focus == null) focus = searchInput;
+        if (focus != null) {
+            InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+            if (imm != null) imm.hideSoftInputFromWindow(focus.getWindowToken(), 0);
+        }
+    }
+
+    private void showKeyboard(View target) {
+        if (target == null) return;
+        target.requestFocus();
+        target.postDelayed(() -> {
+            InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+            if (imm != null) imm.showSoftInput(target, InputMethodManager.SHOW_IMPLICIT);
+        }, 60);
+    }
+
+    private int dp(float v) {
+        return ThemePalette.dp(this, v);
+    }
+}

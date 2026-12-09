@@ -1,0 +1,79 @@
+# Changelog — NFiles (`com.nfiles.app`)
+
+## [v0.5.0] (`versionCode 11`) — 2026-12-09
+
+### Rebranding completo y migración a GitHub
+- **Nueva identidad `NFiles` (`com.nfiles.app`):**
+  - Refactorizados paquete (`com.nfiles.app`), etiqueta de aplicación (`NFiles`), tema (`Theme.NFiles`), proveedor (`NFilesProvider`), conjunto de iconos (`NFilesIcons`), preferencias internas (`nfiles_prefs`) y todas las referencias internas de código.
+- **Tipografía matricial `DotMatrix` y acento rojo simplificado:**
+  - Renombrado el componente de tipografía matricial a `DotMatrixView` y la opción de fuente a **DotMatrix** en los **9 idiomas**.
+  - Renombrado el color de énfasis rojo de marca a **Rojo** / **Red** (y equivalente natural) en los **9 idiomas** de `AppStrings.java`.
+- **Seguridad y firma limpia:**
+  - Generado keystore limpio `nfiles.keystore` (excluido de Git mediante `.gitignore`) con soporte en `build.sh` para variables de entorno / `.signing.env` y fallback efímero de depuración local.
+  - Migrado el repositorio fuente a GitHub (`nEzkerra/NFiles`, privado) excluyendo prototipos HTML y artefactos compilados.
+
+---
+
+## [v0.4.2] (`versionCode 10`) — 2026-12-09
+
+### Refactorización y limpieza de código (comportamiento 100% idéntico)
+- **Descomposición modular de `MainActivity.java`:**
+  - Reducido `MainActivity.java` de `5,499` líneas a `1,752` líneas extrayendo 6 módulos cohesivos sin alterar el comportamiento ni la fluidez 120 Hz: `UiKit.java`, `QuickPeekController.java`, `TransferOverlayController.java`, `SettingsController.java`, `QuickPanelsController.java` y `FabAndModalsController.java`.
+- **Eliminación de código muerto y funciones huérfanas:**
+  - Eliminados métodos sin referencias (`FileRepository.getDefaultPinned`, `FileRepository.listSubDirsSyncAsync`, `AppStrings.getLangPref`, `ThemePalette.getAccentConfig`, `ThemePalette.ripple`, `ZoomImageView.getCurrentZoom`), campos, parámetros e imports sin uso, y **7 claves huérfanas** en los 9 idiomas (`AppStrings.java`, pasando de 218 a **211 claves simétricas** verificadas).
+  - Reducida la visibilidad de métodos auxiliares internos a `private` y deduplicada la lógica repetida en `FileRepository` (`measureDir` en una sola pasada y limpieza centralizada en `extractZipAsync`) y `ExplorerAdapter` (`bindItemIconAndThumb`, `bindRightActionSlot`).
+- **Verificación estricta y compatibilidad:**
+  - Compilación limpia con `javac -Xlint:all,-options,-deprecation -Werror` (0 errores, 0 advertencias).
+  - Mantenidos los **3 permisos mínimos de almacenamiento**, arquitectura 100% Java nativo (SDK 35, 120 Hz), las 4 correcciones críticas de no-regresión y la firma **APK Signature Scheme v3**.
+
+---
+
+## [v0.4.1] (`versionCode 9`) — 2026-12-02
+
+### Nuevas características
+- **Burbujas flotantes desde el botón `+` (sin desenfoque, foco intacto):**
+  - Al pulsar `+`, el icono rota 45° a `×` y despliega **3 píldoras flotantes escalonadas** hacia arriba sin oscurecer ni desenfocar la lista de archivos.
+  - **Pulsación larga en `+`:** atajo directo a *Nueva carpeta*.
+- **Carpetas anidadas / árbol rápido:**
+  - El modal de *Nueva carpeta* acepta rutas separadas por `/` (p. ej. `Proyecto/2026/Assets`), muestra una vista previa en vivo de la jerarquía y crea todos los niveles de golpe.
+- **Nuevo archivo de texto / Nota rápida:**
+  - Modal con campo de nombre, **5 chips de extensión** (`.txt`, `.md`, `.json`, `.csv`, `.log`), cuerpo multilínea opcional y contador UTF-8 en vivo.
+- **Pegar del portapapeles (Imagen / Texto / JSON):**
+  - La burbuja superior detecta automáticamente el contenido del portapapeles de Android (`IMG`, `TXT` o `JSON`) mostrando una insignia de color de énfasis.
+  - Abre una vista previa rápida con nombre editable para guardar imágenes copiadas (`PNG`/`JPG`/`WEBP`/`GIF`) o notas/JSON en la carpeta actual.
+- **Anclar carpeta al inicio desde Quick Peek (`ShortcutManager`):**
+  - Nuevo botón circular en la cabecera de Quick Peek (solo para carpetas, junto a `★` y `✕`) para crear un **acceso directo en el launcher del sistema** con icono adaptativo monocromo y punto de color de énfasis que abre la app directamente en esa carpeta (`singleTop`, cero permisos extra).
+- **Icono Quick Peek actualizado a tres puntos verticales:**
+  - Sustituido el icono del ojo en todas las tarjetas de archivo y carpeta (tanto en vista Lista como en vista Iconos) por **3 puntos verticales** minimalistas (`THREE_DOTS`), manteniendo intacto el ojo en Ajustes Rápidos para *Ocultos (.)*.
+
+### Mejoras internas y localización
+- Añadidas **21 nuevas claves** en los **9 idiomas** (`AppStrings.java`), alcanzando **218 claves verificadas** en cada idioma.
+- Mantenidos los **3 permisos mínimos de almacenamiento**, arquitectura 100% Java nativo (SDK 35, 120 Hz) y firma **APK Signature Scheme v3**.
+
+---
+
+## [v0.4.0] (`versionCode 8`) — 2026-12-02
+
+### Nuevas características
+- **Progreso real Dot-Matrix con cancelación segura:**
+  - Nuevo panel de progreso nativo minimalista con barra matricial Canvas de **2 filas × 16 columnas (32 puntos)** en el color de énfasis activo y pulso sutil en el punto en curso (`DotProgressBarView`).
+  - Indicador de **porcentaje en tipografía matricial** adaptado al color de énfasis.
+  - Medición en tiempo real de bytes procesados/totales, velocidad de transferencia (`MB/s` / `KB/s`), ruta de destino y tiempo estimado restante (ETA) para **Copiar, Mover, Crear ZIP, Extraer ZIP y Borrar**.
+  - Botón **Cancelar operación** con detención segura y limpieza automática de archivos o ZIPs incompletos.
+  - Retardo inteligente de `350 ms` para evitar parpadeos en operaciones instantáneas.
+- **Resolución de conflictos al Copiar / Mover + Combinación de carpetas (*Merge*):**
+  - Al copiar o mover carpetas hacia un destino donde ya existe una carpeta homónima, el contenido se **combina automáticamente** (*merge*), preguntando únicamente cuando colisionan archivos concretos.
+  - Nuevo modal comparativo **Origen vs Destino** (tamaño y fecha de modificación) con las acciones: **`Conservar ambos`** (`nombre (1).ext`, destacada con el color de énfasis), **`Omitir`** y **`Reemplazar`**.
+  - Opción **"Aplicar a todos los conflictos"** para resolver lotes completos en un toque.
+- **Propiedades completas + Cálculo de integridad SHA-256 / MD5 en Quick Peek:**
+  - Nueva barra de pestañas **`Resumen`** / **`Propiedades`** dentro de Quick Peek.
+  - Visualización de ruta completa (tocable para copiar al portapapeles), tamaño exacto en bytes, tipo MIME, dimensiones/duración multimedia, fecha completa con segundos y permisos POSIX.
+  - Calculador bajo demanda en segundo plano (una sola lectura del archivo) para **SHA-256** y **MD5**, con mini barra de progreso de 12 puntos, botones individuales **COPIAR** y verificador en vivo al pegar un hash (`✓ OK` / `✕ ≠`).
+- **Pinch-to-Zoom 120 Hz + Visor a pantalla completa en Quick Peek:**
+  - Nuevo visor nativo `ZoomImageView` sin barras ni controles intrusivos: soporte de **pellizco (`1×`–`5×`)**, **doble toque (`1× ↔ 2.5×`)**, arrastre limitado a los bordes, insignia temporal de aumento y píldora rápida **`Reset 1×`**.
+  - Botón **`⛶`** en la esquina de la imagen para abrir el **visor a pantalla completa** dentro de la propia app (hasta `6×` de zoom).
+  - Decodificación de previsualizaciones a mayor resolución con corrección automática de orientación **EXIF**.
+
+### Mejoras internas y localización
+- Añadidas **44 nuevas claves de traducción** en los **9 idiomas** (`es`, `en`, `pt`, `fr`, `de`, `uk`, `zh`, `ja`, `ko`), alcanzando **197 claves verificadas** en cada idioma.
+- Mantenida la arquitectura 100% Java nativo (SDK 35, 120 Hz, cero dependencias externas), los **3 permisos mínimos de almacenamiento** y la firma **APK Signature Scheme v3**.
