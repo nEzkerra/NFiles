@@ -40,8 +40,11 @@ public final class ZoomImageView extends ImageView {
     private final GestureDetector gestureDetector;
     private final PointF lastTouch = new PointF();
     private final int touchSlop;
+    private int activePointerId = MotionEvent.INVALID_POINTER_ID;
     private boolean dragging = false;
     private boolean scaling = false;
+    private float lastFocusX = 0f;
+    private float lastFocusY = 0f;
 
     private float swipeStartRawX = 0f;
     private float swipeStartRawY = 0f;
@@ -56,6 +59,7 @@ public final class ZoomImageView extends ImageView {
     public ZoomImageView(Context ctx) {
         super(ctx);
         setScaleType(ScaleType.MATRIX);
+        setCropToPadding(true);
         touchSlop = ViewConfiguration.get(ctx).getScaledTouchSlop();
 
         scaleDetector = new ScaleGestureDetector(ctx, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
@@ -63,8 +67,11 @@ public final class ZoomImageView extends ImageView {
             public boolean onScaleBegin(ScaleGestureDetector detector) {
                 cancelZoomAnim();
                 scaling = true;
+                dragging = false;
                 swiping = false;
                 swipeLockedOut = true;
+                lastFocusX = detector.getFocusX() - getPaddingLeft();
+                lastFocusY = detector.getFocusY() - getPaddingTop();
                 setTranslationX(0f);
                 setAlpha(1f);
                 return true;
@@ -72,16 +79,21 @@ public final class ZoomImageView extends ImageView {
 
             @Override
             public boolean onScale(ScaleGestureDetector detector) {
+                float fx = detector.getFocusX() - getPaddingLeft();
+                float fy = detector.getFocusY() - getPaddingTop();
                 float factor = detector.getScaleFactor();
                 float targetZoom = clamp(currentZoom * factor, 1f, maxZoom);
                 float appliedFactor = targetZoom / currentZoom;
                 if (Math.abs(appliedFactor - 1f) > 0.0001f) {
-                    drawMatrix.postScale(appliedFactor, appliedFactor, detector.getFocusX(), detector.getFocusY());
+                    drawMatrix.postScale(appliedFactor, appliedFactor, fx, fy);
                     currentZoom = targetZoom;
-                    fixTranslation();
-                    setImageMatrix(drawMatrix);
-                    notifyZoom();
                 }
+                drawMatrix.postTranslate(fx - lastFocusX, fy - lastFocusY);
+                lastFocusX = fx;
+                lastFocusY = fy;
+                fixTranslation();
+                setImageMatrix(drawMatrix);
+                notifyZoom();
                 return true;
             }
 
@@ -99,7 +111,7 @@ public final class ZoomImageView extends ImageView {
             public boolean onDoubleTap(MotionEvent e) {
                 if (swiping) return false;
                 float target = currentZoom > 1.25f ? 1f : 2.5f;
-                animateZoomTo(target, e.getX(), e.getY());
+                animateZoomTo(target, e.getX() - getPaddingLeft(), e.getY() - getPaddingTop());
                 return true;
             }
         });
@@ -122,10 +134,18 @@ public final class ZoomImageView extends ImageView {
         setTranslationX(0f);
         setAlpha(1f);
         if (animate && Math.abs(currentZoom - 1f) > 0.01f) {
-            animateZoomTo(1f, getWidth() * 0.5f, getHeight() * 0.5f);
+            animateZoomTo(1f, contentWidth() * 0.5f, contentHeight() * 0.5f);
         } else {
             cancelZoomAnim();
             fitImageToView();
+        }
+    }
+
+    @Override
+    public void setPadding(int left, int top, int right, int bottom) {
+        super.setPadding(left, top, right, bottom);
+        if (getWidth() > 0 && getHeight() > 0) {
+            post(this::fitImageToView);
         }
     }
 
@@ -156,16 +176,21 @@ public final class ZoomImageView extends ImageView {
             parent.requestDisallowInterceptTouchEvent(shouldIntercept);
         }
 
+        int action = event.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN) {
+            // Cancel any in-flight animations BEFORE GestureDetector so onDoubleTap can start zoomAnim cleanly
+            animate().cancel();
+            setTranslationX(0f);
+            setAlpha(1f);
+            cancelZoomAnim();
+        }
+
         gestureDetector.onTouchEvent(event);
         scaleDetector.onTouchEvent(event);
 
-        int action = event.getActionMasked();
         switch (action) {
             case MotionEvent.ACTION_DOWN:
-                animate().cancel();
-                setTranslationX(0f);
-                setAlpha(1f);
-                cancelZoomAnim();
+                activePointerId = event.getPointerId(0);
                 lastTouch.set(event.getX(), event.getY());
                 dragging = currentZoom > 1.02f;
                 swipeStartRawX = event.getRawX();
@@ -181,17 +206,55 @@ public final class ZoomImageView extends ImageView {
                 setTranslationX(0f);
                 setAlpha(1f);
                 break;
+            case MotionEvent.ACTION_POINTER_UP: {
+                int pointerIndex = event.getActionIndex();
+                int pointerId = event.getPointerId(pointerIndex);
+                int remainIdx = -1;
+                if (event.getPointerCount() == 2) {
+                    remainIdx = pointerIndex == 0 ? 1 : 0;
+                } else if (pointerId == activePointerId) {
+                    for (int i = 0; i < event.getPointerCount(); i++) {
+                        if (i != pointerIndex) {
+                            remainIdx = i;
+                            break;
+                        }
+                    }
+                }
+                if (remainIdx >= 0) {
+                    activePointerId = event.getPointerId(remainIdx);
+                    lastTouch.set(event.getX(remainIdx), event.getY(remainIdx));
+                    dragging = currentZoom > 1.02f;
+                }
+                break;
+            }
             case MotionEvent.ACTION_MOVE:
-                if (!scaling && dragging && event.getPointerCount() == 1 && currentZoom > 1.02f) {
-                    float dx = event.getX() - lastTouch.x;
-                    float dy = event.getY() - lastTouch.y;
-                    drawMatrix.postTranslate(dx, dy);
-                    fixTranslation();
-                    setImageMatrix(drawMatrix);
-                    lastTouch.set(event.getX(), event.getY());
+                if (!scaling && event.getPointerCount() == 1 && currentZoom > 1.02f) {
+                    if (zoomAnim == null || !zoomAnim.isRunning()) {
+                        int pIdx = activePointerId != MotionEvent.INVALID_POINTER_ID
+                                ? event.findPointerIndex(activePointerId) : 0;
+                        if (pIdx < 0) {
+                            pIdx = 0;
+                            activePointerId = event.getPointerId(0);
+                            dragging = false;
+                        }
+                        float curX = event.getX(pIdx);
+                        float curY = event.getY(pIdx);
+                        if (!dragging) {
+                            lastTouch.set(curX, curY);
+                            dragging = true;
+                        } else {
+                            float dx = curX - lastTouch.x;
+                            float dy = curY - lastTouch.y;
+                            drawMatrix.postTranslate(dx, dy);
+                            fixTranslation();
+                            setImageMatrix(drawMatrix);
+                            lastTouch.set(curX, curY);
+                        }
+                    }
                 } else if (!scaling && event.getPointerCount() == 1) {
                     lastTouch.set(event.getX(), event.getY());
-                    if (!swipeLockedOut && swipeListener != null && currentZoom <= 1.03f) {
+                    if (!swipeLockedOut && swipeListener != null && currentZoom <= 1.03f
+                            && (zoomAnim == null || !zoomAnim.isRunning())) {
                         float dxRaw = event.getRawX() - swipeStartRawX;
                         float dyRaw = event.getRawY() - swipeStartRawY;
                         if (!swiping) {
@@ -215,6 +278,7 @@ public final class ZoomImageView extends ImageView {
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_CANCEL:
                 dragging = false;
+                activePointerId = MotionEvent.INVALID_POINTER_ID;
                 if (swiping && action == MotionEvent.ACTION_UP && swipeListener != null) {
                     float dxRaw = event.getRawX() - swipeStartRawX;
                     long elapsed = Math.max(12L, SystemClock.uptimeMillis() - swipeDownMs);
@@ -247,10 +311,18 @@ public final class ZoomImageView extends ImageView {
         return true;
     }
 
+    private int contentWidth() {
+        return Math.max(0, getWidth() - getPaddingLeft() - getPaddingRight());
+    }
+
+    private int contentHeight() {
+        return Math.max(0, getHeight() - getPaddingTop() - getPaddingBottom());
+    }
+
     private void fitImageToView() {
         Drawable d = getDrawable();
-        int vw = getWidth();
-        int vh = getHeight();
+        int vw = contentWidth();
+        int vh = contentHeight();
         if (d == null || vw <= 0 || vh <= 0) return;
 
         int dw = d.getIntrinsicWidth();
@@ -303,8 +375,8 @@ public final class ZoomImageView extends ImageView {
     private void fixTranslation() {
         Drawable d = getDrawable();
         if (d == null) return;
-        int vw = getWidth();
-        int vh = getHeight();
+        int vw = contentWidth();
+        int vh = contentHeight();
         if (vw <= 0 || vh <= 0) return;
 
         drawMatrix.getValues(mValues);

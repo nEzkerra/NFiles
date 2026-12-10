@@ -246,26 +246,9 @@ final class PdfViewerController {
         overlay.setClickable(true);
         overlay.setBackgroundColor(0xF808080A);
 
-        zoomIv = new ZoomImageView(ctx);
-        zoomIv.setMaxZoom(6f);
-        zoomIv.setPadding(dp(12), dp(68), dp(12), dp(82));
-        zoomIv.setOnSwipeListener(new ZoomImageView.OnSwipeListener() {
-            @Override
-            public boolean onSwipeNext() {
-                return goToPageRelative(1);
-            }
-
-            @Override
-            public boolean onSwipePrev() {
-                return goToPageRelative(-1);
-            }
-        });
-        overlay.addView(zoomIv, UiKit.matchParent());
-
-        loadingPb = new ProgressBar(ctx);
-        loadingPb.setVisibility(View.GONE);
-        overlay.addView(loadingPb, new FrameLayout.LayoutParams(
-                dp(36), dp(36), Gravity.CENTER));
+        LinearLayout rootCol = new LinearLayout(ctx);
+        rootCol.setOrientation(LinearLayout.VERTICAL);
+        overlay.addView(rootCol, UiKit.matchParent());
 
         // Top Bar
         topBar = new LinearLayout(ctx);
@@ -327,10 +310,37 @@ final class PdfViewerController {
         closeBtn.setOnClickListener(v -> close());
         topBar.addView(closeBtn, new LinearLayout.LayoutParams(dp(38), dp(38)));
 
-        overlay.addView(topBar, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP));
+        rootCol.addView(topBar, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // Reset Zoom floating pill
+        // Centered PDF Stage strictly between Top Bar and Bottom Bar
+        FrameLayout stageWrap = new FrameLayout(ctx);
+        stageWrap.setClipChildren(true);
+        rootCol.addView(stageWrap, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        zoomIv = new ZoomImageView(ctx);
+        zoomIv.setMaxZoom(6f);
+        zoomIv.setPadding(dp(12), dp(12), dp(12), dp(12));
+        zoomIv.setOnSwipeListener(new ZoomImageView.OnSwipeListener() {
+            @Override
+            public boolean onSwipeNext() {
+                return goToPageRelative(1);
+            }
+
+            @Override
+            public boolean onSwipePrev() {
+                return goToPageRelative(-1);
+            }
+        });
+        stageWrap.addView(zoomIv, UiKit.matchParent());
+
+        loadingPb = new ProgressBar(ctx);
+        loadingPb.setVisibility(View.GONE);
+        stageWrap.addView(loadingPb, new FrameLayout.LayoutParams(
+                dp(36), dp(36), Gravity.CENTER));
+
+        // Reset Zoom floating pill inside stageWrap
         resetPill = new TextView(ctx);
         resetPill.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
         resetPill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
@@ -340,7 +350,8 @@ final class PdfViewerController {
         FrameLayout.LayoutParams rpLp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        overlay.addView(resetPill, rpLp);
+        rpLp.bottomMargin = dp(14);
+        stageWrap.addView(resetPill, rpLp);
 
         // Bottom Bar
         bottomBar = new LinearLayout(ctx);
@@ -376,8 +387,8 @@ final class PdfViewerController {
         nextBtn.setOnClickListener(v -> goToPageRelative(1));
         bottomBar.addView(nextBtn);
 
-        overlay.addView(bottomBar, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
+        rootCol.addView(bottomBar, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         zoomIv.setOnZoomChangeListener(scale -> {
             if (scale > 1.04f) {
@@ -396,10 +407,6 @@ final class PdfViewerController {
     void applyInsets(int safeTopPx, int safeBottomPx) {
         topBar.setPadding(dp(16), safeTopPx + dp(10), dp(16), dp(12));
         bottomBar.setPadding(dp(16), dp(12), dp(16), safeBottomPx + dp(14));
-        zoomIv.setPadding(dp(12), safeTopPx + dp(68), dp(12), safeBottomPx + dp(78));
-        FrameLayout.LayoutParams rpLp = (FrameLayout.LayoutParams) resetPill.getLayoutParams();
-        rpLp.bottomMargin = safeBottomPx + dp(74);
-        resetPill.setLayoutParams(rpLp);
     }
 
     void applyTheme() {

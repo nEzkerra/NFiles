@@ -1,5 +1,16 @@
 # Changelog — NFiles (`com.nfiles.app`)
 
+## [v0.7.1] (`versionCode 14`) — 2026-12-10
+
+### Correcciones en Visor PDF y Gestos (`PdfViewerController`, `ZoomImageView`)
+- **Centrado exacto en modo Lectura PDF a pantalla completa (`PdfViewerController`):**
+  - Reorganizado el overlay de lectura en una columna vertical con visor dedicado entre la barra superior y la barra inferior (`stageWrap`), evitando el desplazamiento hacia abajo/derecha y el recorte provocado por el padding asimétrico anterior.
+- **Movimiento libre al hacer zoom y gestos refinados (`ZoomImageView`):**
+  - Corregidos `fitImageToView()` y `fixTranslation()` para calcular dimensiones y límites sobre el área útil real (descontando `padding`) con `setCropToPadding(true)`, desbloqueando el desplazamiento completo hasta los bordes tras hacer zoom.
+  - Añadido seguimiento continuo al levantar un dedo tras el pellizco (`ACTION_POINTER_UP`), paneo simultáneo durante zoom de dos dedos y corrección de orden en `ACTION_DOWN` para que el doble toque anime correctamente sin autocancelarse.
+
+---
+
 ## [v0.7.0] (`versionCode 13`) — 2026-12-10
 
 ### Nuevas características — Quick Peek Media Pro & Visor Pro
