@@ -46,6 +46,8 @@ public final class NFilesIcons {
     public static final int PIN_SHORTCUT = 28;
     public static final int DOWNLOAD = 29;
     public static final int ARROW_DOWN = 30;
+    public static final int PAUSE = 31;
+    public static final int EDIT = 32;
 
     private NFilesIcons() {}
 
@@ -390,6 +392,22 @@ public final class NFilesIcons {
                     path.lineTo(12f, 18.8f);
                     path.lineTo(17.5f, 13f);
                     c.drawPath(path, stroke);
+                    break;
+                case PAUSE:
+                    rf.set(6.5f, 5f, 10.2f, 19f);
+                    c.drawRoundRect(rf, 1.4f, 1.4f, fill);
+                    rf.set(13.8f, 5f, 17.5f, 19f);
+                    c.drawRoundRect(rf, 1.4f, 1.4f, fill);
+                    break;
+                case EDIT:
+                    path.moveTo(15.2f, 4.4f);
+                    path.lineTo(19.6f, 8.8f);
+                    path.lineTo(9.2f, 19.2f);
+                    path.lineTo(4.2f, 20.2f);
+                    path.lineTo(5.2f, 15.2f);
+                    path.close();
+                    c.drawPath(path, stroke);
+                    c.drawLine(13.2f, 6.4f, 17.6f, 10.8f, stroke);
                     break;
                 default:
                     break;

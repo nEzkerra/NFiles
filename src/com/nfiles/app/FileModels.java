@@ -89,6 +89,15 @@ public final class FileModels {
         public String name;
         public boolean isDir;
         public boolean isImage;
+        public boolean isPdf;
+        public int pdfPageCount;
+        public String pdfError;
+        public boolean isAudio;
+        public long audioDurationMs;
+        public int audioBitrateKbps;
+        public int audioSampleRateHz;
+        public int audioChannels;
+        public boolean isEditableText;
         public long sizeBytes;
         public String dateText;
         public String dateFullText;
@@ -102,6 +111,20 @@ public final class FileModels {
         public int zipCount;
         public String textSnippet;
         public String error;
+    }
+
+    public static final class TextReadResult {
+        public final String content;
+        public final long byteCount;
+        public final boolean tooLarge;
+        public final String error;
+
+        public TextReadResult(String content, long byteCount, boolean tooLarge, String error) {
+            this.content = content;
+            this.byteCount = byteCount;
+            this.tooLarge = tooLarge;
+            this.error = error;
+        }
     }
 
     public static final class HashResult {
@@ -214,6 +237,17 @@ public final class FileModels {
         long mins = seconds / 60L;
         long rem = seconds % 60L;
         return "~" + mins + "m " + rem + "s";
+    }
+
+    public static String formatMediaTime(long ms) {
+        long totalSec = Math.max(0L, ms) / 1000L;
+        long hours = totalSec / 3600L;
+        long mins = (totalSec % 3600L) / 60L;
+        long secs = totalSec % 60L;
+        if (hours > 0L) {
+            return String.format(Locale.US, "%d:%02d:%02d", hours, mins, secs);
+        }
+        return String.format(Locale.US, "%02d:%02d", mins, secs);
     }
 
     public static String formatGB(long bytes) {

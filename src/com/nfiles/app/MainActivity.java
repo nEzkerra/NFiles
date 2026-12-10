@@ -8,6 +8,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.RenderEffect;
 import android.graphics.Shader;
@@ -72,6 +73,9 @@ public class MainActivity extends Activity {
     private ThemePalette.Prefs prefs;
 
     // Modular UI Controllers
+    private PdfViewerController pdfCtrl;
+    private GalleryOverlayController galleryCtrl;
+    private TextEditorController textEditorCtrl;
     private QuickPeekController quickPeekCtrl;
     private TransferOverlayController transferCtrl;
     private SettingsController settingsCtrl;
@@ -103,6 +107,7 @@ public class MainActivity extends Activity {
     private String currentPath = "";
     private String activeCategory = null;
     private List<FileItem> currentItems = new ArrayList<>();
+    private List<FileItem> lastSortedItems = new ArrayList<>();
     private boolean listingLoading = false;
     private String listingLoadingLabel = "";
     private String highlightPath = null;
@@ -198,7 +203,60 @@ public class MainActivity extends Activity {
     }
 
     private void initControllers() {
-        quickPeekCtrl = new QuickPeekController(this, theme, strings, repo, new QuickPeekController.Host() {
+        pdfCtrl = new PdfViewerController(this, theme, strings, new PdfViewerController.Host() {
+            @Override public void syncBackgroundBlur() { MainActivity.this.syncBackgroundBlur(); }
+            @Override public void showToast(String msg) { MainActivity.this.showToast(msg); }
+            @Override public boolean openFileNative(String filePath) {
+                return repo.openFileNative(MainActivity.this, filePath);
+            }
+        });
+
+        galleryCtrl = new GalleryOverlayController(this, theme, strings, repo, thumbLoader, new GalleryOverlayController.Host() {
+            @Override public boolean isFavorite(String path) { return favoritePaths.contains(path); }
+            @Override public boolean toggleFavorite(String path) { return toggleFavoritePath(path); }
+            @Override public boolean isShowHidden() { return showHidden; }
+            @Override public void openProperties(String path) {
+                quickPeekCtrl.openQuickPeek(modalCard, path, !getSearchQuery().isEmpty() || activeCategory != null, true);
+            }
+            @Override public void shareFile(String path) {
+                String res = repo.shareFilesNative(MainActivity.this, Collections.singletonList(path));
+                if (!"OK".equals(res)) showToast(res);
+            }
+            @Override public void deleteSingleFile(String path, Runnable onDeletedSuccess) {
+                repo.deleteItemsAsync(Collections.singletonList(path), null, new FileRepository.OperationListener() {
+                    @Override public void onProgress(FileModels.ProgressInfo info) {}
+                    @Override public void onDone(String message, boolean shouldRefresh) {
+                        showToast(message);
+                        if (shouldRefresh) {
+                            selectedPaths.remove(path);
+                            favoritePaths.remove(path);
+                            prefs.setFavoritePaths(favoritePaths);
+                            syncFavButtonIcon();
+                            loadVolumesAndRefresh(true);
+                            if (storageOpen) triggerStorageScan();
+                            if (onDeletedSuccess != null) onDeletedSuccess.run();
+                        }
+                    }
+                });
+            }
+            @Override public void showToast(String msg) { MainActivity.this.showToast(msg); }
+            @Override public void syncBackgroundBlur() { MainActivity.this.syncBackgroundBlur(); }
+        });
+
+        textEditorCtrl = new TextEditorController(this, theme, strings, repo, new TextEditorController.Host() {
+            @Override public void syncBackgroundBlur() { MainActivity.this.syncBackgroundBlur(); }
+            @Override public void showToast(String msg) { MainActivity.this.showToast(msg); }
+            @Override public boolean openFileNative(String filePath) {
+                return repo.openFileNative(MainActivity.this, filePath);
+            }
+            @Override public void onFileSaved(String filePath) {
+                loadVolumesAndRefresh(true);
+                if (storageOpen) triggerStorageScan();
+            }
+            @Override public void hideKeyboard() { MainActivity.this.hideKeyboard(); }
+        });
+
+        quickPeekCtrl = new QuickPeekController(this, theme, strings, repo, pdfCtrl, new QuickPeekController.Host() {
             @Override public void showModalContent() { MainActivity.this.showModalContent(); }
             @Override public void closeModal() { MainActivity.this.closeModal(); }
             @Override public boolean isModalOpen() { return modalOpen; }
@@ -215,12 +273,19 @@ public class MainActivity extends Activity {
             }
             @Override public void openFolder(String folderPath) { openFolderPath(folderPath); }
             @Override public boolean openFileNative(String filePath) { return repo.openFileNative(MainActivity.this, filePath); }
+            @Override public void openGalleryForImage(String path, Bitmap initialBitmap) {
+                MainActivity.this.openGalleryForImage(path, initialBitmap);
+            }
+            @Override public void openTextEditor(String path) { textEditorCtrl.open(path); }
+            @Override public void openPdfFullscreen(String path, String name, int initialPageIndex, int knownPageCount,
+                                                    PdfViewerController.FullscreenPageSyncListener syncListener) {
+                pdfCtrl.open(path, name, initialPageIndex, knownPageCount, syncListener);
+            }
             @Override public void showToast(String msg) { MainActivity.this.showToast(msg); }
             @Override public void copyToClipboard(String label, String text, String toastMsg) {
                 MainActivity.this.copyToClipboard(label, text, toastMsg);
             }
             @Override public void hideKeyboard() { MainActivity.this.hideKeyboard(); }
-            @Override public void syncBackgroundBlur() { MainActivity.this.syncBackgroundBlur(); }
             @Override public String getActiveVolumeRoot() { return activeVolume != null ? activeVolume.rootPath : null; }
         });
 
@@ -361,7 +426,9 @@ public class MainActivity extends Activity {
         if (matched != null) activeVolume = matched;
 
         fabModalsCtrl.closeFabBubbles(false);
-        if (quickPeekCtrl.isFullscreenOpen()) quickPeekCtrl.closeFullscreenZoom();
+        if (textEditorCtrl.isOpen()) textEditorCtrl.onBackPressed();
+        if (pdfCtrl.isOpen()) pdfCtrl.close();
+        if (galleryCtrl.isOpen()) galleryCtrl.close();
         if (modalOpen) closeModal();
         if (quickPanels.isQsOpen()) quickPanels.closeQS();
         if (quickPanels.isFavOpen()) quickPanels.closeFavorites();
@@ -375,9 +442,16 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onPause() {
+        super.onPause();
+        if (quickPeekCtrl != null) quickPeekCtrl.pauseAudioIfPlaying();
+    }
+
+    @Override
     protected void onDestroy() {
         super.onDestroy();
-        if (quickPeekCtrl != null) quickPeekCtrl.cancelActiveHash();
+        if (quickPeekCtrl != null) quickPeekCtrl.onDestroy();
+        if (pdfCtrl != null) pdfCtrl.shutdown();
         if (transferCtrl != null) transferCtrl.onDestroy();
         if (updateCtrl != null) updateCtrl.shutdown();
         if (repo != null) repo.shutdown();
@@ -685,9 +759,11 @@ public class MainActivity extends Activity {
         // 5. Bottom-Sheet Modal Overlay
         buildModalOverlay();
 
-        // 6. Dot-Matrix Progress, Conflict Resolution & Fullscreen Zoom Overlays
+        // 6. Dot-Matrix Progress, Conflict Resolution, Gallery, PDF Reader & Text Editor Overlays
         transferCtrl.buildOverlays(rootContainer);
-        quickPeekCtrl.buildFullscreenOverlay(rootContainer);
+        galleryCtrl.buildOverlay(rootContainer);
+        pdfCtrl.buildOverlay(rootContainer);
+        textEditorCtrl.buildOverlay(rootContainer);
 
         // 7. First-Launch Permission Screen
         buildPermissionScreen();
@@ -940,7 +1016,9 @@ public class MainActivity extends Activity {
         quickPanels.applyInsets(safeTopPx, safeBottomPx);
         settingsCtrl.applyInsets(safeTopPx, safeBottomPx);
         transferCtrl.applyInsets(safeBottomPx);
-        quickPeekCtrl.applyFullscreenInsets(safeTopPx, safeBottomPx);
+        galleryCtrl.applyInsets(safeTopPx, safeBottomPx);
+        pdfCtrl.applyInsets(safeTopPx, safeBottomPx);
+        textEditorCtrl.applyInsets(safeTopPx, safeBottomPx, imeBottomPx);
     }
 
     // ============================================================
@@ -983,7 +1061,9 @@ public class MainActivity extends Activity {
         rebuildSelectionActions();
 
         transferCtrl.applyTheme();
-        quickPeekCtrl.applyTheme();
+        galleryCtrl.applyTheme();
+        pdfCtrl.applyTheme();
+        textEditorCtrl.applyTheme();
         settingsCtrl.applyTheme();
         syncUpdateIndicators(false);
 
@@ -1026,7 +1106,8 @@ public class MainActivity extends Activity {
     private void syncBackgroundBlur() {
         boolean shouldBlur = quickPanels.isQsOpen() || quickPanels.isFavOpen() || modalOpen
                 || settingsCtrl.isLangPopupOpen() || transferCtrl.isProgressOpen()
-                || transferCtrl.isConflictOpen() || quickPeekCtrl.isFullscreenOpen();
+                || transferCtrl.isConflictOpen() || galleryCtrl.isOpen()
+                || pdfCtrl.isOpen() || textEditorCtrl.isOpen();
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             RenderEffect fx = shouldBlur
                     ? RenderEffect.createBlurEffect(dp(14), dp(14), Shader.TileMode.CLAMP)
@@ -1305,6 +1386,7 @@ public class MainActivity extends Activity {
             return a.name.compareToIgnoreCase(b.name) * dirMul;
         };
         Collections.sort(sorted, cmp);
+        lastSortedItems = new ArrayList<>(sorted);
 
         String currName;
         if (currentPath.equals(activeVolume.rootPath)) {
@@ -1337,6 +1419,19 @@ public class MainActivity extends Activity {
                 selectedPaths,
                 favoritePaths
         );
+    }
+
+    private void openGalleryForImage(String path, Bitmap initialBitmap) {
+        closeModal();
+        List<FileItem> siblings = new ArrayList<>();
+        boolean containsTarget = false;
+        for (FileItem item : lastSortedItems) {
+            if (!item.isDir && FileRepository.isPreviewableImageExtension(item.ext)) {
+                siblings.add(item);
+                if (item.path.equals(path)) containsTarget = true;
+            }
+        }
+        galleryCtrl.open(path, containsTarget ? siblings : null, initialBitmap);
     }
 
     // ============================================================
@@ -1647,7 +1742,7 @@ public class MainActivity extends Activity {
 
     private void closeModal() {
         if (!modalOpen) return;
-        quickPeekCtrl.cancelActiveHash();
+        quickPeekCtrl.onModalClosed();
         modalOpen = false;
         hideKeyboard();
         syncBackgroundBlur();
@@ -1737,7 +1832,9 @@ public class MainActivity extends Activity {
     @Override
     @SuppressWarnings("deprecation")
     public void onBackPressed() {
-        if (quickPeekCtrl.isFullscreenOpen()) { quickPeekCtrl.closeFullscreenZoom(); return; }
+        if (textEditorCtrl.isOpen()) { textEditorCtrl.onBackPressed(); return; }
+        if (pdfCtrl.isOpen()) { pdfCtrl.close(); return; }
+        if (galleryCtrl.isOpen()) { galleryCtrl.close(); return; }
         if (transferCtrl.isConflictOpen()) { transferCtrl.cancelPendingConflict(); return; }
         if (transferCtrl.isProgressOpen()) { return; }
         if (settingsCtrl.isLangPopupOpen()) { settingsCtrl.closeLanguagePopup(); return; }

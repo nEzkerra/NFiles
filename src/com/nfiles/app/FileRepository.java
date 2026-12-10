@@ -5,14 +5,19 @@ import android.content.Context;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Color;
 import android.graphics.Matrix;
+import android.graphics.pdf.PdfRenderer;
 import android.media.ExifInterface;
+import android.media.MediaExtractor;
+import android.media.MediaFormat;
 import android.media.MediaMetadataRetriever;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.ParcelFileDescriptor;
 import android.os.StatFs;
 import android.os.storage.StorageManager;
 import android.os.storage.StorageVolume;
@@ -25,10 +30,12 @@ import com.nfiles.app.FileModels.HashResult;
 import com.nfiles.app.FileModels.ProgressInfo;
 import com.nfiles.app.FileModels.QuickPeekInfo;
 import com.nfiles.app.FileModels.StorageReport;
+import com.nfiles.app.FileModels.TextReadResult;
 import com.nfiles.app.FileModels.VolumeInfo;
 
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -41,6 +48,7 @@ import java.security.MessageDigest;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.Date;
 import java.util.Enumeration;
 import java.util.HashSet;
@@ -91,12 +99,24 @@ public final class FileRepository {
     private static final Set<String> VID_EXT = new HashSet<>(Arrays.asList(
             "mp4", "mkv", "webm", "mov", "avi", "3gp", "m4v"));
     private static final Set<String> AUD_EXT = new HashSet<>(Arrays.asList(
-            "mp3", "wav", "flac", "ogg", "m4a", "aac", "opus"));
+            "mp3", "wav", "flac", "ogg", "oga", "m4a", "aac", "opus",
+            "amr", "awb", "3ga", "mka", "aif", "aiff", "wma"));
     private static final Set<String> ARC_EXT = new HashSet<>(Arrays.asList(
             "zip", "rar", "7z", "tar", "gz", "bz2", "xz"));
     private static final Set<String> TXT_EXT = new HashSet<>(Arrays.asList(
-            "txt", "md", "json", "xml", "html", "css", "js", "kt", "java", "py",
-            "c", "cpp", "h", "sh", "log", "csv", "yml", "yaml", "ini", "cfg", "gradle", "env"));
+            "txt", "md", "json", "xml", "html", "css", "js", "ts", "tsx", "jsx",
+            "kt", "java", "py", "c", "cpp", "h", "sh", "log", "csv", "yml", "yaml",
+            "ini", "cfg", "conf", "gradle", "env", "toml", "properties", "sql"));
+
+    public static boolean isEditableTextExtension(String extLower) {
+        return extLower != null && TXT_EXT.contains(extLower.toLowerCase(Locale.ROOT));
+    }
+
+    public static boolean isPreviewableImageExtension(String extLower) {
+        if (extLower == null) return false;
+        String lower = extLower.toLowerCase(Locale.ROOT);
+        return IMG_EXT.contains(lower) && !"svg".equals(lower) && !"dng".equals(lower);
+    }
 
     private static final int IO_BUF_SIZE = 65536;
     private static final long PROGRESS_THROTTLE_MS = 55L;
@@ -403,28 +423,38 @@ public final class FileRepository {
                 info.ext = ext.toUpperCase(Locale.ROOT);
                 info.mimeType = NFilesProvider.guessMimeType(f.getName());
 
-                if (IMG_EXT.contains(ext) && !"svg".equals(ext) && !"dng".equals(ext)) {
-                    BitmapFactory.Options bounds = new BitmapFactory.Options();
-                    bounds.inJustDecodeBounds = true;
-                    BitmapFactory.decodeFile(filePath, bounds);
-                    if (bounds.outWidth > 0 && bounds.outHeight > 0) {
-                        int rotDeg = readExifRotationDegrees(filePath);
-                        int dispW = (rotDeg == 90 || rotDeg == 270) ? bounds.outHeight : bounds.outWidth;
-                        int dispH = (rotDeg == 90 || rotDeg == 270) ? bounds.outWidth : bounds.outHeight;
-                        info.dims = dispW + " × " + dispH;
-
-                        int sample = 1;
-                        while ((bounds.outWidth / sample) > 1800 || (bounds.outHeight / sample) > 1800) {
-                            sample *= 2;
-                        }
-                        BitmapFactory.Options opts = new BitmapFactory.Options();
-                        opts.inSampleSize = sample;
-                        Bitmap raw = BitmapFactory.decodeFile(filePath, opts);
-                        if (raw != null) {
-                            info.previewBitmap = applyExifRotation(raw, rotDeg);
-                            info.isImage = true;
-                        }
+                if (isPreviewableImageExtension(ext)) {
+                    Bitmap bmp = decodeImageBitmapSync(filePath, 1800, info);
+                    if (bmp != null) {
+                        info.previewBitmap = bmp;
+                        info.isImage = true;
                     }
+                } else if ("pdf".equals(ext)) {
+                    info.isPdf = true;
+                    try (ParcelFileDescriptor pfd = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY);
+                         PdfRenderer renderer = new PdfRenderer(pfd)) {
+                        int count = renderer.getPageCount();
+                        info.pdfPageCount = count;
+                        if (count > 0) {
+                            try (PdfRenderer.Page page = renderer.openPage(0)) {
+                                int pw = Math.max(1, page.getWidth());
+                                int ph = Math.max(1, page.getHeight());
+                                float scale = 1100f / Math.max(pw, ph);
+                                int bw = Math.max(1, Math.round(pw * scale));
+                                int bh = Math.max(1, Math.round(ph * scale));
+                                Bitmap bmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
+                                bmp.eraseColor(Color.WHITE);
+                                page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
+                                info.previewBitmap = bmp;
+                            }
+                        }
+                        info.dims = strings.fmt("pdf_pages_count", count);
+                    } catch (Throwable t) {
+                        info.pdfError = strings.get("pdf_protected_err");
+                    }
+                } else if (AUD_EXT.contains(ext)) {
+                    info.isAudio = true;
+                    readAudioMeta(filePath, f.length(), info);
                 } else if (VID_EXT.contains(ext)) {
                     try {
                         info.previewBitmap = android.media.ThumbnailUtils.createVideoThumbnail(
@@ -446,6 +476,7 @@ public final class FileRepository {
                     }
                     info.zipEntries = entries;
                 } else if (TXT_EXT.contains(ext)) {
+                    info.isEditableText = true;
                     int maxRead = (int) Math.min(f.length(), 6144);
                     if (maxRead > 0) {
                         byte[] buf = new byte[maxRead];
@@ -453,12 +484,125 @@ public final class FileRepository {
                             int n = fis.read(buf);
                             if (n > 0) info.textSnippet = new String(buf, 0, n, StandardCharsets.UTF_8);
                         }
+                    } else {
+                        info.textSnippet = "";
                     }
                 }
             } catch (Exception e) {
                 info.error = e.getMessage() != null ? e.getMessage() : strings.get("err_file_not_found");
             }
             mainHandler.post(() -> cb.onResult(info));
+        });
+    }
+
+    public void decodeImageBitmapAsync(String filePath, int maxSidePx, Callback<Bitmap> cb) {
+        peekExecutor.execute(() -> {
+            Bitmap bmp = decodeImageBitmapSync(filePath, maxSidePx, null);
+            mainHandler.post(() -> cb.onResult(bmp));
+        });
+    }
+
+    private Bitmap decodeImageBitmapSync(String filePath, int maxSidePx, QuickPeekInfo optionalInfo) {
+        try {
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(filePath, bounds);
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null;
+
+            int rotDeg = readExifRotationDegrees(filePath);
+            if (optionalInfo != null) {
+                int dispW = (rotDeg == 90 || rotDeg == 270) ? bounds.outHeight : bounds.outWidth;
+                int dispH = (rotDeg == 90 || rotDeg == 270) ? bounds.outWidth : bounds.outHeight;
+                optionalInfo.dims = dispW + " × " + dispH;
+            }
+
+            int sample = 1;
+            while ((bounds.outWidth / (sample * 2)) >= maxSidePx
+                    || (bounds.outHeight / (sample * 2)) >= maxSidePx) {
+                sample *= 2;
+            }
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inSampleSize = sample;
+            Bitmap raw = BitmapFactory.decodeFile(filePath, opts);
+            return raw != null ? applyExifRotation(raw, rotDeg) : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    public void listSiblingImagesAsync(String imagePath, boolean showHidden, Callback<List<FileItem>> cb) {
+        peekExecutor.execute(() -> {
+            List<FileItem> result = new ArrayList<>();
+            try {
+                File target = new File(imagePath);
+                File parent = target.getParentFile();
+                if (parent != null && parent.isDirectory()) {
+                    File[] children = parent.listFiles();
+                    if (children != null) {
+                        for (File c : children) {
+                            if (c.isDirectory()) continue;
+                            if (!showHidden && c.getName().startsWith(".") && !c.getAbsolutePath().equals(target.getAbsolutePath())) {
+                                continue;
+                            }
+                            if (isPreviewableImageExtension(getExtension(c.getName()))) {
+                                result.add(toFileItem(c, parent.getAbsolutePath()));
+                            }
+                        }
+                    }
+                    result.sort(Comparator.comparing(a -> a.name.toLowerCase(Locale.ROOT)));
+                }
+            } catch (Throwable ignored) {
+            }
+            mainHandler.post(() -> cb.onResult(result));
+        });
+    }
+
+    public void readTextFileAsync(String filePath, int maxBytes, Callback<TextReadResult> cb) {
+        peekExecutor.execute(() -> {
+            TextReadResult res;
+            try {
+                File f = new File(filePath);
+                if (!f.exists() || !f.isFile()) {
+                    res = new TextReadResult(null, 0L, false, strings.get("err_file_not_found"));
+                } else if (f.length() > maxBytes) {
+                    res = new TextReadResult(null, f.length(), true, null);
+                } else {
+                    ByteArrayOutputStream baos = new ByteArrayOutputStream((int) Math.max(64L, f.length()));
+                    byte[] buf = new byte[8192];
+                    try (FileInputStream fis = new FileInputStream(f)) {
+                        int n;
+                        while ((n = fis.read(buf)) > 0) {
+                            baos.write(buf, 0, n);
+                        }
+                    }
+                    byte[] bytes = baos.toByteArray();
+                    res = new TextReadResult(new String(bytes, StandardCharsets.UTF_8), bytes.length, false, null);
+                }
+            } catch (Throwable t) {
+                String msg = t.getMessage() != null ? t.getMessage() : strings.get("err_file_not_found");
+                res = new TextReadResult(null, 0L, false, msg);
+            }
+            final TextReadResult out = res;
+            mainHandler.post(() -> cb.onResult(out));
+        });
+    }
+
+    public void writeTextFileAsync(String filePath, String content, Callback<String> cb) {
+        opsExecutor.execute(() -> {
+            String status;
+            try {
+                File target = new File(filePath);
+                byte[] bytes = (content != null ? content : "").getBytes(StandardCharsets.UTF_8);
+                try (FileOutputStream fos = new FileOutputStream(target, false)) {
+                    fos.write(bytes);
+                    fos.flush();
+                }
+                status = "OK";
+            } catch (Throwable t) {
+                status = t.getMessage() != null ? t.getMessage() : strings.get("editor_save_err");
+            }
+            final String out = status;
+            mainHandler.post(() -> cb.onResult(out));
         });
     }
 
@@ -501,6 +645,76 @@ public final class FileRepository {
         }
     }
 
+    private void readAudioMeta(String filePath, long fileSizeBytes, QuickPeekInfo info) {
+        MediaMetadataRetriever mmr = null;
+        try {
+            mmr = new MediaMetadataRetriever();
+            mmr.setDataSource(filePath);
+            String durStr = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
+            if (durStr != null) info.audioDurationMs = Math.max(0L, Long.parseLong(durStr));
+            String brStr = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE);
+            if (brStr != null) info.audioBitrateKbps = Math.max(0, Integer.parseInt(brStr) / 1000);
+        } catch (Throwable ignored) {
+        } finally {
+            if (mmr != null) {
+                try { mmr.release(); } catch (Throwable ignored) {}
+            }
+        }
+
+        MediaExtractor extractor = null;
+        try {
+            extractor = new MediaExtractor();
+            extractor.setDataSource(filePath);
+            int tracks = extractor.getTrackCount();
+            for (int i = 0; i < tracks; i++) {
+                MediaFormat fmt = extractor.getTrackFormat(i);
+                String mime = fmt.getString(MediaFormat.KEY_MIME);
+                if (mime != null && mime.startsWith("audio/")) {
+                    if (fmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
+                        info.audioSampleRateHz = fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE);
+                    }
+                    if (fmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
+                        info.audioChannels = fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT);
+                    }
+                    if (info.audioDurationMs <= 0L && fmt.containsKey(MediaFormat.KEY_DURATION)) {
+                        info.audioDurationMs = Math.max(0L, fmt.getLong(MediaFormat.KEY_DURATION) / 1000L);
+                    }
+                    if (info.audioBitrateKbps <= 0 && fmt.containsKey(MediaFormat.KEY_BIT_RATE)) {
+                        info.audioBitrateKbps = Math.max(0, fmt.getInteger(MediaFormat.KEY_BIT_RATE) / 1000);
+                    }
+                    break;
+                }
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            if (extractor != null) {
+                try { extractor.release(); } catch (Throwable ignored) {}
+            }
+        }
+
+        if (info.audioBitrateKbps <= 0 && info.audioDurationMs > 0L && fileSizeBytes > 0L) {
+            info.audioBitrateKbps = (int) Math.max(1L, (fileSizeBytes * 8L) / info.audioDurationMs);
+        }
+
+        StringBuilder sb = new StringBuilder();
+        if (info.audioDurationMs > 0L) {
+            sb.append(FileModels.formatMediaTime(info.audioDurationMs));
+        }
+        if (info.audioBitrateKbps > 0) {
+            if (sb.length() > 0) sb.append(" · ");
+            sb.append(info.audioBitrateKbps).append(" kbps");
+        }
+        if (info.audioSampleRateHz > 0) {
+            if (sb.length() > 0) sb.append(" · ");
+            if (info.audioSampleRateHz % 1000 == 0) {
+                sb.append(info.audioSampleRateHz / 1000).append(" kHz");
+            } else {
+                sb.append(String.format(Locale.US, "%.1f kHz", info.audioSampleRateHz / 1000.0));
+            }
+        }
+        info.dims = sb.length() > 0 ? sb.toString() : null;
+    }
+
     private String readVideoMeta(String filePath) {
         MediaMetadataRetriever mmr = null;
         try {
@@ -513,11 +727,8 @@ public final class FileRepository {
             if (w != null && h != null) sb.append(w).append(" × ").append(h);
             if (dur != null) {
                 long ms = Long.parseLong(dur);
-                long totalSec = ms / 1000L;
-                long mins = totalSec / 60L;
-                long secs = totalSec % 60L;
                 if (sb.length() > 0) sb.append(" · ");
-                sb.append(String.format(Locale.US, "%02d:%02d", mins, secs));
+                sb.append(FileModels.formatMediaTime(ms));
             }
             return sb.length() > 0 ? sb.toString() : "VIDEO";
         } catch (Throwable ignored) {

@@ -34,9 +34,9 @@ import java.util.Locale;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Manages the Quick Peek Pro modal (Overview / Properties tabs, zoomable previews,
- * ZIP/text snippets, on-demand SHA-256/MD5 calculator, and Launcher folder shortcuts)
- * as well as the Fullscreen Pinch-to-Zoom image viewer overlay.
+ * Manages the Quick Peek Pro modal (Overview / Properties tabs, zoomable image & PDF previews,
+ * real-time PCM FFT DotMatrix audio player, ZIP/text snippets, on-demand SHA-256/MD5 calculator,
+ * and Launcher folder shortcuts).
  */
 final class QuickPeekController {
 
@@ -52,10 +52,13 @@ final class QuickPeekController {
         void extractZip(String zipPath, String destParentPath);
         void openFolder(String folderPath);
         boolean openFileNative(String filePath);
+        void openGalleryForImage(String path, Bitmap initialBitmap);
+        void openTextEditor(String path);
+        void openPdfFullscreen(String path, String name, int initialPageIndex, int knownPageCount,
+                               PdfViewerController.FullscreenPageSyncListener syncListener);
         void showToast(String msg);
         void copyToClipboard(String label, String text, String toastMsg);
         void hideKeyboard();
-        void syncBackgroundBlur();
         String getActiveVolumeRoot();
     }
 
@@ -63,129 +66,22 @@ final class QuickPeekController {
     private final ThemePalette theme;
     private final AppStrings strings;
     private final FileRepository repo;
+    private final PdfViewerController pdfCtrl;
     private final Host host;
 
     private AtomicBoolean activeHashCancelFlag = null;
-    private boolean fullscreenOpen = false;
+    private AudioDotEngine activeAudioEngine = null;
+    private DotEqualizerView activeAudioEq = null;
+    private boolean hasActivePdfSession = false;
 
-    private FrameLayout fullscreenOverlay;
-    private ZoomImageView fullscreenZoomIv;
-    private LinearLayout fullscreenTopBar;
-    private TextView fullscreenTitleTv;
-    private TextView fullscreenMetaTv;
-    private TextView fullscreenZoomBadge;
-    private TextView fullscreenResetPill;
-
-    QuickPeekController(Context ctx, ThemePalette theme, AppStrings strings, FileRepository repo, Host host) {
+    QuickPeekController(Context ctx, ThemePalette theme, AppStrings strings,
+                        FileRepository repo, PdfViewerController pdfCtrl, Host host) {
         this.ctx = ctx;
         this.theme = theme;
         this.strings = strings;
         this.repo = repo;
+        this.pdfCtrl = pdfCtrl;
         this.host = host;
-    }
-
-    void buildFullscreenOverlay(FrameLayout rootContainer) {
-        fullscreenOverlay = new FrameLayout(ctx);
-        fullscreenOverlay.setVisibility(View.GONE);
-        fullscreenOverlay.setClickable(true);
-        fullscreenOverlay.setBackgroundColor(0xF8000000);
-
-        fullscreenZoomIv = new ZoomImageView(ctx);
-        fullscreenZoomIv.setMaxZoom(6f);
-        fullscreenOverlay.addView(fullscreenZoomIv, UiKit.matchParent());
-
-        fullscreenTopBar = new LinearLayout(ctx);
-        fullscreenTopBar.setOrientation(LinearLayout.HORIZONTAL);
-        fullscreenTopBar.setGravity(Gravity.CENTER_VERTICAL);
-        fullscreenTopBar.setPadding(dp(16), dp(12), dp(16), dp(12));
-
-        LinearLayout titleCol = new LinearLayout(ctx);
-        titleCol.setOrientation(LinearLayout.VERTICAL);
-
-        fullscreenTitleTv = new TextView(ctx);
-        fullscreenTitleTv.setTextColor(Color.WHITE);
-        fullscreenTitleTv.setTypeface(Typeface.DEFAULT_BOLD);
-        fullscreenTitleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
-        fullscreenTitleTv.setSingleLine(true);
-        fullscreenTitleTv.setEllipsize(TextUtils.TruncateAt.MIDDLE);
-        titleCol.addView(fullscreenTitleTv);
-
-        fullscreenMetaTv = new TextView(ctx);
-        fullscreenMetaTv.setTextColor(0xB8FFFFFF);
-        fullscreenMetaTv.setTypeface(Typeface.MONOSPACE);
-        fullscreenMetaTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
-        fullscreenMetaTv.setSingleLine(true);
-        titleCol.addView(fullscreenMetaTv);
-
-        LinearLayout.LayoutParams tcLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        tcLp.rightMargin = dp(10);
-        fullscreenTopBar.addView(titleCol, tcLp);
-
-        fullscreenZoomBadge = new TextView(ctx);
-        fullscreenZoomBadge.setTextColor(Color.WHITE);
-        fullscreenZoomBadge.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-        fullscreenZoomBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
-        fullscreenZoomBadge.setPadding(dp(10), dp(5), dp(10), dp(5));
-        fullscreenZoomBadge.setBackground(ThemePalette.rounded(0xB818181A, dp(99), dp(1), 0x26FFFFFF));
-        fullscreenZoomBadge.setVisibility(View.GONE);
-        LinearLayout.LayoutParams zbLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        zbLp.rightMargin = dp(8);
-        fullscreenTopBar.addView(fullscreenZoomBadge, zbLp);
-
-        ImageView fullscreenCloseBtn = new ImageView(ctx);
-        fullscreenCloseBtn.setScaleType(ImageView.ScaleType.CENTER);
-        fullscreenCloseBtn.setImageDrawable(NFilesIcons.of(ctx, NFilesIcons.CLOSE, Color.WHITE, 16f));
-        fullscreenCloseBtn.setBackground(ThemePalette.rippleOval(
-                ThemePalette.oval(0xB818181A, dp(1), 0x26FFFFFF), 0x33FFFFFF));
-        fullscreenCloseBtn.setOnClickListener(v -> closeFullscreenZoom());
-        fullscreenTopBar.addView(fullscreenCloseBtn, new LinearLayout.LayoutParams(dp(38), dp(38)));
-
-        fullscreenOverlay.addView(fullscreenTopBar, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP));
-
-        fullscreenResetPill = new TextView(ctx);
-        fullscreenResetPill.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-        fullscreenResetPill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
-        fullscreenResetPill.setPadding(dp(16), dp(9), dp(16), dp(9));
-        fullscreenResetPill.setVisibility(View.GONE);
-        fullscreenResetPill.setOnClickListener(v -> fullscreenZoomIv.resetZoom(true));
-
-        FrameLayout.LayoutParams rpLp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        fullscreenOverlay.addView(fullscreenResetPill, rpLp);
-
-        fullscreenZoomIv.setOnZoomChangeListener(scale -> {
-            if (scale > 1.04f) {
-                fullscreenZoomBadge.setText(String.format(Locale.US, "%.1f×", scale));
-                fullscreenZoomBadge.setVisibility(View.VISIBLE);
-                fullscreenResetPill.setVisibility(View.VISIBLE);
-            } else {
-                fullscreenZoomBadge.setVisibility(View.GONE);
-                fullscreenResetPill.setVisibility(View.GONE);
-            }
-        });
-
-        rootContainer.addView(fullscreenOverlay, UiKit.matchParent());
-    }
-
-    void applyFullscreenInsets(int safeTopPx, int safeBottomPx) {
-        fullscreenTopBar.setPadding(dp(16), safeTopPx + dp(10), dp(16), dp(12));
-        FrameLayout.LayoutParams fsResetLp = (FrameLayout.LayoutParams) fullscreenResetPill.getLayoutParams();
-        fsResetLp.bottomMargin = safeBottomPx + dp(22);
-        fullscreenResetPill.setLayoutParams(fsResetLp);
-    }
-
-    void applyTheme() {
-        fullscreenResetPill.setText(strings.get("zoom_reset"));
-        fullscreenResetPill.setTextColor(theme.accentOn);
-        fullscreenResetPill.setBackground(ThemePalette.rippleMask(
-                ThemePalette.rounded(theme.accent, dp(99), 0, 0), theme.ripple, dp(99)));
-    }
-
-    boolean isFullscreenOpen() {
-        return fullscreenOpen;
     }
 
     void cancelActiveHash() {
@@ -195,8 +91,45 @@ final class QuickPeekController {
         }
     }
 
-    void openQuickPeek(LinearLayout modalCard, String path, boolean allowGoToLocation) {
+    void pauseAudioIfPlaying() {
+        if (activeAudioEngine != null && activeAudioEngine.isPlaying()) {
+            activeAudioEngine.pause();
+        }
+        if (activeAudioEq != null) {
+            activeAudioEq.setPlaying(false);
+        }
+    }
+
+    private void stopAndReleaseAudio() {
+        if (activeAudioEngine != null) {
+            activeAudioEngine.release();
+            activeAudioEngine = null;
+        }
+        if (activeAudioEq != null) {
+            activeAudioEq.reset();
+            activeAudioEq = null;
+        }
+    }
+
+    void onModalClosed() {
         cancelActiveHash();
+        stopAndReleaseAudio();
+        if (hasActivePdfSession) {
+            hasActivePdfSession = false;
+            pdfCtrl.closeActiveSession();
+        }
+    }
+
+    void onDestroy() {
+        onModalClosed();
+    }
+
+    void openQuickPeek(LinearLayout modalCard, String path, boolean allowGoToLocation) {
+        openQuickPeek(modalCard, path, allowGoToLocation, false);
+    }
+
+    void openQuickPeek(LinearLayout modalCard, String path, boolean allowGoToLocation, boolean startOnPropsTab) {
+        onModalClosed();
         modalCard.removeAllViews();
 
         LinearLayout loadingBox = new LinearLayout(ctx);
@@ -227,11 +160,12 @@ final class QuickPeekController {
                 host.showToast(info.error);
                 return;
             }
-            populateQuickPeekModal(modalCard, info, allowGoToLocation);
+            populateQuickPeekModal(modalCard, info, allowGoToLocation, startOnPropsTab);
         });
     }
 
-    private void populateQuickPeekModal(LinearLayout modalCard, QuickPeekInfo info, boolean allowGoToLocation) {
+    private void populateQuickPeekModal(LinearLayout modalCard, QuickPeekInfo info,
+                                        boolean allowGoToLocation, boolean startOnPropsTab) {
         modalCard.removeAllViews();
         modalCard.addView(buildQuickPeekHeader(info));
 
@@ -273,7 +207,7 @@ final class QuickPeekController {
         psLp.bottomMargin = dp(12);
         modalCard.addView(propsScroll, psLp);
 
-        setupTabSwitcher(tabOverview, tabProps, overviewPane, propsScroll);
+        setupTabSwitcher(tabOverview, tabProps, overviewPane, propsScroll, startOnPropsTab);
 
         if (allowGoToLocation && info.parentPath != null && !info.parentPath.isEmpty()) {
             LinearLayout.LayoutParams locLp = new LinearLayout.LayoutParams(
@@ -286,8 +220,12 @@ final class QuickPeekController {
     }
 
     private LinearLayout buildQuickPeekHeader(QuickPeekInfo info) {
+        String tagKey = "quick_peek_tag";
+        if (info.isPdf) tagKey = "qp_pdf_tag";
+        else if (info.isAudio) tagKey = "qp_audio_tag";
+
         LinearLayout hdr = UiKit.createEyebrowHeader(
-                ctx, theme, strings.get("quick_peek_tag"), info.name, 34, host::closeModal);
+                ctx, theme, strings.get(tagKey), info.name, 34, host::closeModal);
 
         int insertIdx = hdr.getChildCount() - 1;
         if (info.isDir) {
@@ -300,6 +238,21 @@ final class QuickPeekController {
             LinearLayout.LayoutParams psBtnLp = new LinearLayout.LayoutParams(dp(34), dp(34));
             psBtnLp.rightMargin = dp(8);
             hdr.addView(pinShortcutBtn, insertIdx++, psBtnLp);
+        } else if (info.isEditableText || info.isPdf) {
+            ImageView extOpenBtn = new ImageView(ctx);
+            extOpenBtn.setScaleType(ImageView.ScaleType.CENTER);
+            extOpenBtn.setImageDrawable(NFilesIcons.of(ctx, NFilesIcons.PIN_SHORTCUT, theme.text, 15f));
+            extOpenBtn.setBackground(ThemePalette.rippleOval(ThemePalette.oval(theme.surface2, 0, 0), theme.ripple));
+            extOpenBtn.setContentDescription(strings.get("open_file"));
+            extOpenBtn.setOnClickListener(v -> {
+                host.closeModal();
+                if (!host.openFileNative(info.path)) {
+                    host.showToast(strings.get("no_app_to_open"));
+                }
+            });
+            LinearLayout.LayoutParams exBtnLp = new LinearLayout.LayoutParams(dp(34), dp(34));
+            exBtnLp.rightMargin = dp(8);
+            hdr.addView(extOpenBtn, insertIdx++, exBtnLp);
         }
 
         ImageView favToggleBtn = new ImageView(ctx);
@@ -326,8 +279,9 @@ final class QuickPeekController {
         return hdr;
     }
 
-    private void setupTabSwitcher(TextView tabOverview, TextView tabProps, View overviewPane, View propsScroll) {
-        final boolean[] showingProps = {false};
+    private void setupTabSwitcher(TextView tabOverview, TextView tabProps,
+                                  View overviewPane, View propsScroll, boolean startOnPropsTab) {
+        final boolean[] showingProps = {startOnPropsTab};
         Runnable syncTabs = () -> {
             if (showingProps[0]) {
                 tabProps.setBackground(ThemePalette.rounded(theme.surface, dp(99), 0, 0));
@@ -359,20 +313,433 @@ final class QuickPeekController {
         LinearLayout overviewPane = new LinearLayout(ctx);
         overviewPane.setOrientation(LinearLayout.VERTICAL);
 
-        if (info.previewBitmap != null && info.isImage) {
+        if (info.isPdf) {
+            overviewPane.addView(buildPdfOverview(info));
+        } else if (info.isAudio) {
+            overviewPane.addView(buildAudioOverview(info));
+        } else if (info.previewBitmap != null && info.isImage) {
             overviewPane.addView(buildZoomableImagePreview(info));
         } else if (info.previewBitmap != null) {
             overviewPane.addView(buildStaticMediaPreview(info));
         } else if (info.zipEntries != null && !info.zipEntries.isEmpty()) {
             overviewPane.addView(buildZipPreview(info),
                     new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(175)));
-        } else if (info.textSnippet != null && !info.textSnippet.isEmpty()) {
+        } else if (info.isEditableText || (info.textSnippet != null && !info.textSnippet.isEmpty())) {
             overviewPane.addView(buildTextPreview(info),
                     new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(185)));
         } else {
             overviewPane.addView(buildFallbackMetaBox(info));
         }
         return overviewPane;
+    }
+
+    private LinearLayout buildPdfOverview(QuickPeekInfo info) {
+        LinearLayout wrap = new LinearLayout(ctx);
+        wrap.setOrientation(LinearLayout.VERTICAL);
+
+        if (info.pdfError != null || info.pdfPageCount <= 0) {
+            TextView errBox = new TextView(ctx);
+            errBox.setText(info.pdfError != null ? info.pdfError : strings.get("pdf_render_err"));
+            errBox.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            errBox.setTextColor(theme.danger);
+            errBox.setPadding(dp(15), dp(16), dp(15), dp(16));
+            errBox.setBackground(ThemePalette.rounded(theme.surface2, dp(18), 0, 0));
+            wrap.addView(errBox);
+            return wrap;
+        }
+
+        hasActivePdfSession = true;
+        final int[] curPage = {0};
+        final int totalPages = info.pdfPageCount;
+
+        FrameLayout pageBox = new FrameLayout(ctx);
+        pageBox.setBackground(ThemePalette.rounded(theme.dark ? 0xFF141417 : 0xFFE5E7EB, dp(20), dp(1), theme.border));
+        pageBox.setClipToOutline(true);
+
+        ZoomImageView ziv = new ZoomImageView(ctx);
+        ziv.setMaxZoom(5f);
+        ziv.setPadding(dp(10), dp(10), dp(10), dp(10));
+        if (info.previewBitmap != null) {
+            ziv.setImageBitmap(info.previewBitmap);
+        }
+        pageBox.addView(ziv, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(230), Gravity.CENTER));
+
+        ImageView expandBtn = new ImageView(ctx);
+        expandBtn.setScaleType(ImageView.ScaleType.CENTER);
+        expandBtn.setContentDescription(strings.get("zoom_fullscreen"));
+        expandBtn.setImageDrawable(NFilesIcons.of(ctx, NFilesIcons.EXPAND, Color.WHITE, 14.5f));
+        expandBtn.setBackground(ThemePalette.rippleOval(
+                ThemePalette.oval(0xB8000000, dp(1), 0x26FFFFFF), 0x33FFFFFF));
+        FrameLayout.LayoutParams exLp = new FrameLayout.LayoutParams(dp(34), dp(34), Gravity.TOP | Gravity.START);
+        exLp.leftMargin = dp(10);
+        exLp.topMargin = dp(10);
+        pageBox.addView(expandBtn, exLp);
+
+        TextView zoomBadge = new TextView(ctx);
+        zoomBadge.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        zoomBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        zoomBadge.setTextColor(Color.WHITE);
+        zoomBadge.setPadding(dp(9), dp(4), dp(9), dp(4));
+        zoomBadge.setBackground(ThemePalette.rounded(0xB8000000, dp(99), 0, 0));
+        zoomBadge.setVisibility(View.GONE);
+        FrameLayout.LayoutParams zbLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP | Gravity.END);
+        zbLp.rightMargin = dp(10);
+        zbLp.topMargin = dp(10);
+        pageBox.addView(zoomBadge, zbLp);
+
+        TextView resetPill = new TextView(ctx);
+        resetPill.setText(strings.get("zoom_reset"));
+        resetPill.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        resetPill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
+        resetPill.setTextColor(theme.accentOn);
+        resetPill.setPadding(dp(10), dp(4), dp(10), dp(4));
+        resetPill.setBackground(ThemePalette.rippleMask(
+                ThemePalette.rounded(theme.accent, dp(99), 0, 0), theme.ripple, dp(99)));
+        resetPill.setVisibility(View.GONE);
+        resetPill.setOnClickListener(v -> ziv.resetZoom(true));
+        FrameLayout.LayoutParams rpLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM | Gravity.END);
+        rpLp.rightMargin = dp(10);
+        rpLp.bottomMargin = dp(10);
+        pageBox.addView(resetPill, rpLp);
+
+        ziv.setOnZoomChangeListener(scale -> {
+            if (scale > 1.04f) {
+                zoomBadge.setText(String.format(Locale.US, "%.1f×", scale));
+                zoomBadge.setVisibility(View.VISIBLE);
+                resetPill.setVisibility(View.VISIBLE);
+            } else {
+                zoomBadge.setVisibility(View.GONE);
+                resetPill.setVisibility(View.GONE);
+            }
+        });
+
+        wrap.addView(pageBox, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // Page navigation & Fullscreen reader strip
+        LinearLayout ctrlRow = new LinearLayout(ctx);
+        ctrlRow.setOrientation(LinearLayout.HORIZONTAL);
+        ctrlRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams crLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        crLp.topMargin = dp(10);
+        wrap.addView(ctrlRow, crLp);
+
+        LinearLayout navPill = new LinearLayout(ctx);
+        navPill.setOrientation(LinearLayout.HORIZONTAL);
+        navPill.setGravity(Gravity.CENTER_VERTICAL);
+        navPill.setBackground(ThemePalette.rounded(theme.surface2, dp(99), 0, 0));
+        navPill.setPadding(dp(4), dp(3), dp(4), dp(3));
+
+        TextView prevBtn = makePdfNavGlyph("‹");
+        TextView pageLbl = new TextView(ctx);
+        pageLbl.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        pageLbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        pageLbl.setTextColor(theme.text);
+        pageLbl.setPadding(dp(8), 0, dp(8), 0);
+        TextView nextBtn = makePdfNavGlyph("›");
+
+        navPill.addView(prevBtn);
+        navPill.addView(pageLbl);
+        navPill.addView(nextBtn);
+        ctrlRow.addView(navPill);
+
+        ctrlRow.addView(new View(ctx), new LinearLayout.LayoutParams(0, 1, 1f));
+
+        TextView readFsBtn = UiKit.pillButton(
+                ctx, theme, strings.get("pdf_read_btn") + " ⛶", theme.accent, theme.accentOn, true);
+        readFsBtn.setPadding(dp(15), dp(9), dp(15), dp(9));
+        ctrlRow.addView(readFsBtn);
+
+        final int[] reqSeq = {0};
+        Runnable syncNavState = () -> {
+            pageLbl.setText(strings.fmt("pdf_page_short", curPage[0] + 1, totalPages));
+            boolean hasPrev = curPage[0] > 0;
+            boolean hasNext = curPage[0] < totalPages - 1;
+            prevBtn.setEnabled(hasPrev);
+            prevBtn.setAlpha(hasPrev ? 1f : 0.3f);
+            nextBtn.setEnabled(hasNext);
+            nextBtn.setAlpha(hasNext ? 1f : 0.3f);
+        };
+        syncNavState.run();
+
+        Runnable loadSelectedPage = () -> {
+            syncNavState.run();
+            final int tok = ++reqSeq[0];
+            pdfCtrl.renderPage(info.path, curPage[0], 1100, true, (idx, cnt, bmp, err) -> {
+                if (!host.isModalOpen() || tok != reqSeq[0]) return;
+                if (bmp != null) {
+                    ziv.setImageBitmap(bmp);
+                    ziv.resetZoom(false);
+                } else if (err != null) {
+                    host.showToast(err);
+                }
+            });
+        };
+
+        prevBtn.setOnClickListener(v -> {
+            if (curPage[0] > 0) {
+                curPage[0]--;
+                loadSelectedPage.run();
+            }
+        });
+        nextBtn.setOnClickListener(v -> {
+            if (curPage[0] < totalPages - 1) {
+                curPage[0]++;
+                loadSelectedPage.run();
+            }
+        });
+
+        View.OnClickListener openReader = v -> host.openPdfFullscreen(
+                info.path, info.name, curPage[0], totalPages, newPageIndex -> {
+                    if (!host.isModalOpen()) return;
+                    curPage[0] = Math.max(0, Math.min(totalPages - 1, newPageIndex));
+                    loadSelectedPage.run();
+                });
+        expandBtn.setOnClickListener(openReader);
+        readFsBtn.setOnClickListener(openReader);
+
+        return wrap;
+    }
+
+    private TextView makePdfNavGlyph(String glyph) {
+        TextView tv = new TextView(ctx);
+        tv.setText(glyph);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f);
+        tv.setTypeface(Typeface.DEFAULT_BOLD);
+        tv.setTextColor(theme.text);
+        tv.setGravity(Gravity.CENTER);
+        tv.setBackground(ThemePalette.rippleOval(null, theme.ripple));
+        tv.setLayoutParams(new LinearLayout.LayoutParams(dp(30), dp(30)));
+        return tv;
+    }
+
+    private LinearLayout buildAudioOverview(QuickPeekInfo info) {
+        LinearLayout wrap = new LinearLayout(ctx);
+        wrap.setOrientation(LinearLayout.VERTICAL);
+
+        // 1. Metadata chips row (EXT · kbps · kHz · Size | FFT badge)
+        LinearLayout chipsRow = new LinearLayout(ctx);
+        chipsRow.setOrientation(LinearLayout.HORIZONTAL);
+        chipsRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        if (info.ext != null && !info.ext.isEmpty()) {
+            addAudioMetaChip(chipsRow, info.ext);
+        }
+        if (info.audioBitrateKbps > 0) {
+            addAudioMetaChip(chipsRow, info.audioBitrateKbps + " kbps");
+        }
+        String sizeOrSr = info.audioSampleRateHz > 0
+                ? ((info.audioSampleRateHz % 1000 == 0
+                        ? (info.audioSampleRateHz / 1000) + " kHz"
+                        : String.format(Locale.US, "%.1f kHz", info.audioSampleRateHz / 1000.0))
+                        + " · " + FileModels.formatSize(info.sizeBytes))
+                : FileModels.formatSize(info.sizeBytes);
+        addAudioMetaChip(chipsRow, sizeOrSr);
+
+        chipsRow.addView(new View(ctx), new LinearLayout.LayoutParams(0, 1, 1f));
+
+        TextView modeChip = new TextView(ctx);
+        modeChip.setText(strings.get("audio_fft_badge"));
+        modeChip.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        modeChip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
+        modeChip.setTextColor(theme.accentText);
+        modeChip.setPadding(dp(8), dp(4), dp(8), dp(4));
+        modeChip.setBackground(ThemePalette.rounded(theme.surface2, dp(99), 0, 0));
+        chipsRow.addView(modeChip);
+
+        wrap.addView(chipsRow);
+
+        // 2. Main DotMatrix Player Surface
+        LinearLayout playerCard = new LinearLayout(ctx);
+        playerCard.setOrientation(LinearLayout.VERTICAL);
+        playerCard.setPadding(dp(15), dp(15), dp(15), dp(15));
+        playerCard.setBackground(ThemePalette.rounded(theme.surface2, dp(22), dp(1), theme.border));
+        LinearLayout.LayoutParams pcLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        pcLp.topMargin = dp(10);
+        wrap.addView(playerCard, pcLp);
+
+        DotEqualizerView eqView = new DotEqualizerView(ctx);
+        eqView.setColors(theme.accent, theme.dark ? 0x20FFFFFF : 0x1E000000);
+        playerCard.addView(eqView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        activeAudioEq = eqView;
+
+        DotScrubberView scrubber = new DotScrubberView(ctx);
+        scrubber.setColors(theme.accent, theme.dark ? 0x2EFFFFFF : 0x26000000);
+        scrubber.setScrubEnabled(false);
+        LinearLayout.LayoutParams scLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        scLp.topMargin = dp(12);
+        playerCard.addView(scrubber, scLp);
+
+        // Timers row
+        LinearLayout timeRow = new LinearLayout(ctx);
+        timeRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams trLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        trLp.topMargin = dp(4);
+        playerCard.addView(timeRow, trLp);
+
+        TextView curTimeTv = new TextView(ctx);
+        curTimeTv.setText(FileModels.formatMediaTime(0L));
+        curTimeTv.setTypeface(Typeface.MONOSPACE);
+        curTimeTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        curTimeTv.setTextColor(theme.muted);
+        timeRow.addView(curTimeTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView totTimeTv = new TextView(ctx);
+        totTimeTv.setText(FileModels.formatMediaTime(info.audioDurationMs));
+        totTimeTv.setTypeface(Typeface.MONOSPACE);
+        totTimeTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        totTimeTv.setTextColor(theme.muted);
+        timeRow.addView(totTimeTv);
+
+        // Transport Controls (-10s, Accent Play/Pause, +10s)
+        LinearLayout transportRow = new LinearLayout(ctx);
+        transportRow.setOrientation(LinearLayout.HORIZONTAL);
+        transportRow.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams tpLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tpLp.topMargin = dp(10);
+        playerCard.addView(transportRow, tpLp);
+
+        TextView seekBackBtn = makeSeekCircle(strings.get("audio_seek_back"));
+        transportRow.addView(seekBackBtn, new LinearLayout.LayoutParams(dp(44), dp(44)));
+
+        ImageView playPauseBtn = new ImageView(ctx);
+        playPauseBtn.setScaleType(ImageView.ScaleType.CENTER);
+        playPauseBtn.setImageDrawable(NFilesIcons.of(ctx, NFilesIcons.PLAY, theme.accentOn, 22f));
+        playPauseBtn.setBackground(ThemePalette.rippleOval(
+                ThemePalette.oval(theme.accent, 0, 0), theme.ripple));
+        playPauseBtn.setEnabled(false);
+        playPauseBtn.setAlpha(0.55f);
+        LinearLayout.LayoutParams ppLp = new LinearLayout.LayoutParams(dp(54), dp(54));
+        ppLp.leftMargin = dp(18);
+        ppLp.rightMargin = dp(18);
+        transportRow.addView(playPauseBtn, ppLp);
+
+        TextView seekFwdBtn = makeSeekCircle(strings.get("audio_seek_fwd"));
+        transportRow.addView(seekFwdBtn, new LinearLayout.LayoutParams(dp(44), dp(44)));
+
+        final long[] totalDurMs = {info.audioDurationMs};
+
+        AudioDotEngine engine = new AudioDotEngine(ctx, new AudioDotEngine.Listener() {
+            @Override
+            public void onPrepared(long durationMs, int sampleRateHz, int bitrateKbps, boolean realFft) {
+                if (!host.isModalOpen()) return;
+                if (durationMs > 0L) {
+                    totalDurMs[0] = durationMs;
+                    totTimeTv.setText(FileModels.formatMediaTime(durationMs));
+                }
+                modeChip.setText(strings.get(realFft ? "audio_fft_badge" : "audio_fallback_badge"));
+                modeChip.setTextColor(realFft ? theme.accentText : theme.muted);
+                playPauseBtn.setEnabled(true);
+                playPauseBtn.setAlpha(1f);
+                scrubber.setScrubEnabled(totalDurMs[0] > 0L);
+            }
+
+            @Override
+            public void onStateChanged(boolean playing) {
+                if (!host.isModalOpen()) return;
+                playPauseBtn.setImageDrawable(NFilesIcons.of(
+                        ctx, playing ? NFilesIcons.PAUSE : NFilesIcons.PLAY, theme.accentOn, 22f));
+                playPauseBtn.setScaleX(0.86f);
+                playPauseBtn.setScaleY(0.86f);
+                playPauseBtn.animate().scaleX(1f).scaleY(1f).setDuration(180L)
+                        .setInterpolator(UiKit.QS_SPRING).start();
+                eqView.setPlaying(playing);
+            }
+
+            @Override
+            public void onPosition(long positionMs, long durationMs) {
+                if (!host.isModalOpen()) return;
+                long dur = durationMs > 0L ? durationMs : totalDurMs[0];
+                curTimeTv.setText(FileModels.formatMediaTime(positionMs));
+                if (dur > 0L) {
+                    scrubber.setProgress((float) positionMs / dur);
+                }
+            }
+
+            @Override
+            public void onSpectrum(float[] bands16) {
+                if (!host.isModalOpen()) return;
+                eqView.updateSpectrum(bands16);
+            }
+
+            @Override
+            public void onCompleted() {
+                if (!host.isModalOpen()) return;
+                eqView.setPlaying(false);
+            }
+
+            @Override
+            public void onError(String message) {
+                if (!host.isModalOpen()) return;
+                playPauseBtn.setEnabled(false);
+                playPauseBtn.setAlpha(0.35f);
+                eqView.setPlaying(false);
+                host.showToast(strings.get("audio_err_open"));
+            }
+        });
+        activeAudioEngine = engine;
+        engine.prepare(info.path);
+
+        playPauseBtn.setOnClickListener(v -> engine.togglePlayPause());
+        seekBackBtn.setOnClickListener(v -> engine.seekBy(-10000L));
+        seekFwdBtn.setOnClickListener(v -> engine.seekBy(10000L));
+
+        scrubber.setListener(new DotScrubberView.Listener() {
+            @Override
+            public void onScrubPreview(float ratio) {
+                if (totalDurMs[0] > 0L) {
+                    long target = Math.round(ratio * totalDurMs[0]);
+                    curTimeTv.setText(FileModels.formatMediaTime(target));
+                }
+            }
+
+            @Override
+            public void onSeekCommit(float ratio) {
+                long dur = engine.getDurationMs() > 0L ? engine.getDurationMs() : totalDurMs[0];
+                if (dur > 0L) {
+                    engine.seekTo(Math.round(ratio * dur));
+                }
+            }
+        });
+
+        return wrap;
+    }
+
+    private void addAudioMetaChip(LinearLayout row, String text) {
+        TextView chip = new TextView(ctx);
+        chip.setText(text);
+        chip.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
+        chip.setTextColor(theme.text);
+        chip.setPadding(dp(9), dp(4), dp(9), dp(4));
+        chip.setBackground(ThemePalette.rounded(theme.surface2, dp(99), 0, 0));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.rightMargin = dp(6);
+        row.addView(chip, lp);
+    }
+
+    private TextView makeSeekCircle(String label) {
+        TextView tv = new TextView(ctx);
+        tv.setText(label);
+        tv.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        tv.setTextColor(theme.text);
+        tv.setGravity(Gravity.CENTER);
+        tv.setBackground(ThemePalette.rippleOval(
+                ThemePalette.oval(theme.surface, dp(1), theme.border), theme.ripple));
+        return tv;
     }
 
     private FrameLayout buildZoomableImagePreview(QuickPeekInfo info) {
@@ -392,7 +759,7 @@ final class QuickPeekController {
         expandBtn.setImageDrawable(NFilesIcons.of(ctx, NFilesIcons.EXPAND, Color.WHITE, 15f));
         expandBtn.setBackground(ThemePalette.rippleOval(
                 ThemePalette.oval(0xB8000000, dp(1), 0x26FFFFFF), 0x33FFFFFF));
-        expandBtn.setOnClickListener(v -> openFullscreenZoom(info));
+        expandBtn.setOnClickListener(v -> host.openGalleryForImage(info.path, info.previewBitmap));
         FrameLayout.LayoutParams exLp = new FrameLayout.LayoutParams(dp(34), dp(34), Gravity.TOP | Gravity.START);
         exLp.leftMargin = dp(10);
         exLp.topMargin = dp(10);
@@ -516,10 +883,13 @@ final class QuickPeekController {
         sv.setBackground(ThemePalette.rounded(theme.surface2, dp(18), 0, 0));
         sv.setPadding(dp(14), dp(12), dp(14), dp(12));
         TextView pre = new TextView(ctx);
-        pre.setText(info.textSnippet);
+        String snippet = info.textSnippet != null && !info.textSnippet.isEmpty()
+                ? info.textSnippet
+                : FileModels.formatSize(info.sizeBytes);
+        pre.setText(snippet);
         pre.setTypeface(Typeface.MONOSPACE);
         pre.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
-        pre.setTextColor(theme.text);
+        pre.setTextColor(info.textSnippet != null && !info.textSnippet.isEmpty() ? theme.text : theme.muted);
         pre.setTextIsSelectable(true);
         sv.addView(pre);
         return sv;
@@ -576,7 +946,8 @@ final class QuickPeekController {
             if (info.mimeType != null && !info.mimeType.isEmpty()) {
                 addPropRow(metaCard, strings.get("prop_mime"), info.mimeType, true, false, null);
             }
-            if (info.dims != null && !info.dims.isEmpty() && !"VIDEO".equals(info.dims)) {
+            if (info.dims != null && !info.dims.isEmpty() && !"VIDEO".equals(info.dims)
+                    && !info.isAudio && !info.isPdf) {
                 addPropRow(metaCard, strings.get("prop_dims"), info.dims, true, false, null);
             }
         }
@@ -902,64 +1273,60 @@ final class QuickPeekController {
         actions.addView(delBtn, dbLp);
 
         boolean isZip = "ZIP".equalsIgnoreCase(info.ext);
-        TextView primary;
+        View primaryView;
         if (isZip) {
-            primary = UiKit.pillButton(ctx, theme, strings.get("extract_zip"), theme.accent, theme.accentOn, true);
+            TextView primary = UiKit.pillButton(ctx, theme, strings.get("extract_zip"), theme.accent, theme.accentOn, true);
             primary.setOnClickListener(v -> {
                 host.closeModal();
                 host.extractZip(info.path, info.parentPath);
             });
+            primaryView = primary;
         } else if (info.isDir) {
-            primary = UiKit.pillButton(ctx, theme, strings.get("open_folder"), theme.invBg, theme.invText, true);
+            TextView primary = UiKit.pillButton(ctx, theme, strings.get("open_folder"), theme.invBg, theme.invText, true);
             primary.setOnClickListener(v -> {
                 host.closeModal();
                 host.openFolder(info.path);
             });
+            primaryView = primary;
+        } else if (info.isEditableText) {
+            LinearLayout editPill = new LinearLayout(ctx);
+            editPill.setOrientation(LinearLayout.HORIZONTAL);
+            editPill.setGravity(Gravity.CENTER);
+            editPill.setPadding(dp(16), dp(11), dp(16), dp(11));
+            editPill.setBackground(ThemePalette.rippleMask(
+                    ThemePalette.rounded(theme.accent, dp(99), 0, 0), theme.ripple, dp(99)));
+
+            ImageView editIco = new ImageView(ctx);
+            editIco.setImageDrawable(NFilesIcons.of(ctx, NFilesIcons.EDIT, theme.accentOn, 14.5f));
+            LinearLayout.LayoutParams eiLp = new LinearLayout.LayoutParams(dp(15), dp(15));
+            eiLp.rightMargin = dp(6);
+            editPill.addView(editIco, eiLp);
+
+            TextView editLbl = new TextView(ctx);
+            editLbl.setText(strings.get("edit_btn"));
+            editLbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            editLbl.setTypeface(Typeface.DEFAULT_BOLD);
+            editLbl.setTextColor(theme.accentOn);
+            editPill.addView(editLbl);
+
+            editPill.setOnClickListener(v -> {
+                host.closeModal();
+                host.openTextEditor(info.path);
+            });
+            primaryView = editPill;
         } else {
-            primary = UiKit.pillButton(ctx, theme, strings.get("open_file"), theme.invBg, theme.invText, true);
+            String label = strings.get(info.isAudio ? "audio_open_with" : "open_file");
+            TextView primary = UiKit.pillButton(ctx, theme, label, theme.invBg, theme.invText, true);
             primary.setOnClickListener(v -> {
                 host.closeModal();
                 if (!host.openFileNative(info.path)) {
                     host.showToast(strings.get("no_app_to_open"));
                 }
             });
+            primaryView = primary;
         }
-        actions.addView(primary, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        actions.addView(primaryView, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         return actions;
-    }
-
-    private void openFullscreenZoom(QuickPeekInfo info) {
-        if (info == null || info.previewBitmap == null) return;
-        fullscreenTitleTv.setText(info.name);
-        String meta = (info.dims != null ? info.dims : "")
-                + (info.ext != null && !info.ext.isEmpty() ? " · " + info.ext : "")
-                + " · " + FileModels.formatSize(info.sizeBytes);
-        fullscreenMetaTv.setText(meta);
-        fullscreenZoomIv.setImageBitmap(info.previewBitmap);
-        fullscreenZoomIv.resetZoom(false);
-        fullscreenZoomBadge.setVisibility(View.GONE);
-        fullscreenResetPill.setVisibility(View.GONE);
-
-        fullscreenOpen = true;
-        host.syncBackgroundBlur();
-        fullscreenOverlay.animate().cancel();
-        fullscreenOverlay.animate().withEndAction(null);
-        fullscreenOverlay.setAlpha(0f);
-        fullscreenOverlay.setVisibility(View.VISIBLE);
-        fullscreenOverlay.animate().alpha(1f).setDuration(200L).start();
-    }
-
-    void closeFullscreenZoom() {
-        if (!fullscreenOpen) return;
-        fullscreenOpen = false;
-        host.syncBackgroundBlur();
-        fullscreenOverlay.animate()
-                .alpha(0f).setDuration(170L)
-                .withEndAction(() -> {
-                    fullscreenOverlay.setVisibility(View.GONE);
-                    fullscreenZoomIv.setImageBitmap(null);
-                })
-                .start();
     }
 
     private void pinFolderShortcutToLauncher(QuickPeekInfo info) {

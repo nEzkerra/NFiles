@@ -1,6 +1,6 @@
 # NFiles (`com.nfiles.app`) — Project Handoff & Architecture Guide
 
-> **Current Version:** `v0.6.0` (`versionCode 12`) — 100% Native Android (Pure Java, Android SDK 35, 120 Hz, zero WebView, zero external dependencies).
+> **Current Version:** `v0.7.0` (`versionCode 13`) — 100% Native Android (Pure Java, Android SDK 35, 120 Hz, zero WebView, zero external dependencies).
 > **Visible App Name:** `NFiles` (`android:label="NFiles"`)
 > **Android Package ID:** `com.nfiles.app`
 > **Primary Repository (GitHub):** `nEzkerra/NFiles` (public)
@@ -18,7 +18,7 @@
   - `android.permission.WRITE_EXTERNAL_STORAGE` (`maxSdkVersion="29"`)
   - `android.permission.INTERNET` *(strictly for GitHub Releases updater & APK download)*
   - `android.permission.REQUEST_INSTALL_PACKAGES` *(strictly for in-app APK update installer hand-off)*
-  - **ZERO** camera, contacts, location, microphone, vibrate, or telemetry permissions. Always verify with `aapt2 dump permissions` on every build.
+  - **ZERO** camera, contacts, location, microphone (`RECORD_AUDIO`), vibrate, or telemetry permissions. Always verify with `aapt2 dump permissions` on every build.
 - **Minimal Monochrome & DotMatrix Design Identity:**
   - Clean matte monochrome surfaces (Light `#F3F4F6`/`#FFFFFF`, Dark `#0B0B0C`/`#161618`, optional **AMOLED** `#000000` locked to Dark mode only, optional subtle **Dot Grid** canvas texture).
   - **5 WCAG AA Contrast-Adaptive Accents** (`red` / `"Rojo"`, `blue`, `yellow`, `green`, `purple`) defined in `ThemePalette.java`, each passing ≥ 4.5:1 contrast in both Light and Dark modes.
@@ -29,7 +29,7 @@
   - Always run strict lint verification: `javac -Xlint:all,-options,-deprecation -Werror` (must have 0 errors and 0 warnings).
 - **Mandatory Versioning & GitHub Release Policy:**
   - **Every code modification MUST bump the app version** (`android:versionCode` +1 and semantic `android:versionName`):
-    - **Minor modifications** (bug fixes, refactors, code cleanup, small adjustments): increment the patch number (e.g., `0.6.0` → `0.6.1`).
+    - **Minor modifications** (bug fixes, refactors, code cleanup, small adjustments): increment the patch number (e.g., `0.7.0` → `0.7.1`).
     - **Major modifications** (significant new features or architectural changes): increment the minor/major number (e.g., `0.6.0` → `0.7.0`).
     - Keep all version references synchronized before building: `AndroidManifest.xml` (`versionCode` & `versionName`), `UpdateController.CURRENT_VERSION`, `CHANGELOG.md`, and `NFILES_HANDOFF.md` (`build.sh` reads `versionName` automatically from `AndroidManifest.xml` and honors `ANDROID_SDK_ROOT`/`ANDROID_HOME`).
   - **GitHub (`nEzkerra/NFiles`) + GitHub Releases + GitHub Actions is the primary release flow:**
@@ -39,7 +39,7 @@
 
 ---
 
-## 2. Implemented Feature Set (Up to `v0.6.0`)
+## 2. Implemented Feature Set (Up to `v0.7.0`)
 
 1. **Main File Explorer (`MainActivity.java`, `ExplorerAdapter.java`, `FileRepository.java`):**
    - Multi-volume switcher pills (`INT`, `SD`, `USB` / OTG) with live storage usage.
@@ -61,11 +61,14 @@
    - **Folder Merge & File Conflict Modal:** Existing destination folders are merged recursively; colliding files pause the transfer and display a modal comparing Source vs Destination size/date with **`Conservar ambos`** (`nombre (1).ext`, accent primary), **`Omitir`**, **`Reemplazar`**, and an **"Aplicar a todos"** toggle.
 4. **Dot-Matrix Real Progress & Safe Cancellation:**
    - Byte-level progress sheet (`DotProgressBarView`, 2 rows × 16 cols = 32 accent dots + pulsing leading dot) with **DotMatrix percentage (`DotMatrixView`)**, transferred bytes, live speed, destination path, ETA, and safe **Cancel** button (cleans up partial files/ZIPs) with a 350 ms smart delay.
-5. **Favorites Bubble & Quick Peek Pro:**
+5. **Favorites Bubble & Quick Peek Media Pro (`QuickPeekController.java`, `PdfViewerController.java`, `AudioDotEngine.java`):**
    - Star (`★`/`☆`) circular button on the **left** of the search bar, mirroring Quick Settings (GPU `RenderEffect` blur + spring expansion animation).
    - **Launcher Folder Shortcut:** Quick Peek header pin button (`NFilesIcons.PIN_SHORTCUT`) using `ShortcutManager.requestPinShortcut` (adaptive monochrome icon with accent dot, opens folder directly via `singleTop`).
    - **Quick Peek Modal with `Resumen` / `Propiedades` tabs:**
-     - **Pinch-to-Zoom (`ZoomImageView`) + Fullscreen Viewer:** EXIF-rotated high-res preview with native 120 Hz pinch-to-zoom (1×–5×), double-tap (1×↔2.5×), bounded drag-to-pan, `Reset 1×` pill, and `⛶` Fullscreen overlay (up to 6× zoom).
+     - **Pinch-to-Zoom (`ZoomImageView`) + Visor Pro Swipe Gallery (`GalleryOverlayController.java`):** EXIF-rotated high-res preview with native 120 Hz pinch-to-zoom (1×–5×), double-tap (1×↔2.5×), `Reset 1×` pill, and `⛶` launching Fullscreen Swipe Gallery (`1×`–`6×` zoom, swipe between folder images, lazy-bound bottom thumbnail filmstrip, favorites, share, properties, inline delete).
+     - **Native PDF Viewer (`PdfViewerController.java`):** Thread-confined `PdfRenderer` rendering on crisp white paper inside Quick Peek (`‹ X / Y ›` page bar + pinch-to-zoom) and fullscreen Reader (`1×`–`6×`, 3-page LRU cache, horizontal swipe, synced page state).
+     - **Real-Time PCM FFT DotMatrix Audio Player (`AudioDotEngine.java`, `DotEqualizerView.java`, `DotScrubberView.java`):** Supports `.mp3`, `.m4a`, `.opus`, `.ogg`, `.oga`, `.flac`, `.wav`, `.aac`, `.amr`, `.mka`, `.3ga`, `.aif`, etc. via `MediaExtractor` + `MediaCodec` + `AudioTrack` (automatic `MediaPlayer` fallback), starting paused/ready with **0 permissions** and driving a **16×8** left-to-right **Radix-2 1024-pt FFT** visualizer with decaying peaks + 24-dot interactive Canvas scrubber; releases cleanly on close and pauses on `onPause`.
+     - **Native Quick Text / JSON / MD / Code Editor (`TextEditorController.java`):** Accessible via **`Editar`** button in Quick Peek for all recognized text/code files (up to 2 MB), featuring Canvas synchronized line-number gutter, inline Find (`‹`/`›`), word-wrap toggle, live UTF-8 byte & line count, unsaved changes prompt, and `org.json` live validation + pretty-formatting.
      - **Full Properties + On-Demand SHA-256 / MD5:** Tappable full path, exact byte size, MIME type, media dimensions, full timestamp, POSIX permissions, single-pass async SHA-256 + MD5 calculator (with mini 12-dot accent loader and cancellation on close), copy buttons, and live hash verifier.
      - Plus ZIP entry list, text snippet viewer, Star toggle, **`Ir a ubicación`**, Rename, Delete, Extract ZIP, and Open (`NFilesProvider`).
 6. **Quick Settings Bubble (Right of Search Bar):**
@@ -74,7 +77,7 @@
    - Interactive Canvas pie chart shaded with 6 tonal variants of the active accent color + full largest-to-smallest file list with Quick Peek & `Ir a ubicación`.
 8. **Full Offline Multilingual Engine (`AppStrings.java`) & Language Pop-up:**
    - **`Sistema` (`AUTO`)** auto-detection via `LocaleList.getDefault()` (fallback `en`) + live `onConfigurationChanged` (`locale|layoutDirection`) handling.
-   - **9 complete languages (226 symmetric keys each):** `es`, `en`, `pt`, `fr`, `de`, `uk`, `zh`, `ja`, `ko`.
+   - **9 complete languages (265 symmetric keys each):** `es`, `en`, `pt`, `fr`, `de`, `uk`, `zh`, `ja`, `ko`.
    - Automatic Serif fallback on non-Latin scripts (`uk`, `zh`, `ja`, `ko`) with `DotMatrix ⊘` lock.
 9. **Native GitHub Releases Auto-Updater (`UpdateController.java`):**
    - Silent background check on startup (6 h cache) showing ONLY guided accent + white-arrow badges on Quick Settings button and above the `Ajustes` button (zero startup toast).
@@ -91,9 +94,9 @@
 │   └── workflows/
 │       └── release.yml          # Automated APK build, lint/perm/v3 gates & Release upload
 ├── .gitignore                   # Excludes build/, *.keystore, *.jks, .signing.env, *.apk
-├── AndroidManifest.xml          # package="com.nfiles.app", label="NFiles", v0.6.0 (code 12), singleTop
+├── AndroidManifest.xml          # package="com.nfiles.app", label="NFiles", v0.7.0 (code 13), singleTop
 ├── build.sh                     # Offline SDK 35 build & v3 signing script (env/.signing.env + debug fallback)
-├── CHANGELOG.md                 # Full release history (v0.4.0 – v0.6.0)
+├── CHANGELOG.md                 # Full release history (v0.4.0 – v0.7.0)
 ├── NFILES_HANDOFF.md            # This handoff document
 ├── README.md                    # GitHub project overview & build instructions
 ├── res/
@@ -104,24 +107,30 @@
     ├── MainActivity.java              # Slim Activity coordinator: lifecycle, insets, navigation, selection & clipboard state
     ├── UiKit.java                     # Shared native UI builders, title binding, update badges, volume lookup & animators
     ├── UpdateController.java          # GitHub Releases auto-updater, Quick-Peek update modal, APK download & installer launch
-    ├── QuickPeekController.java       # Quick Peek Pro modal, SHA-256/MD5 calculator, launcher shortcuts & fullscreen zoom
+    ├── QuickPeekController.java       # Quick Peek Pro modal (image, PDF, audio FFT player, text snippet, SHA-256/MD5 & shortcuts)
+    ├── AudioDotEngine.java            # Zero-perm MediaExtractor/MediaCodec/AudioTrack engine + 1024-pt Radix-2 FFT & MediaPlayer fallback
+    ├── DotEqualizerView.java          # 120 Hz 16x8 Canvas frequency equalizer with decaying peak-hold dots
+    ├── DotScrubberView.java           # Interactive 24-dot Canvas audio scrubber
+    ├── PdfViewerController.java       # Thread-confined PdfRenderer engine + inline & fullscreen 120 Hz PDF reader
+    ├── GalleryOverlayController.java  # 120 Hz fullscreen swipe gallery with lazy filmstrip & inline delete
+    ├── TextEditorController.java      # Native TXT/JSON/MD/code quick editor with Canvas gutter, JSON format/lint & Find bar
     ├── TransferOverlayController.java # Dot-matrix progress sheet, conflict resolution modal & cancellable op lifecycle
     ├── SettingsController.java        # Extended Settings sub-screen (theme, font, accent, bg, updates) & Language Picker pop-up
     ├── QuickPanelsController.java     # Quick Settings (right) & Favorites (left) top-bar bubble overlays
     ├── FabAndModalsController.java    # Floating "+" / "Pegar" FAB, 3 speed-dial bubbles, clipboard paste & file modals
-    ├── AppStrings.java                # 9-language + System offline i18n engine (226 symmetric keys)
+    ├── AppStrings.java                # 9-language + System offline i18n engine (265 symmetric keys)
     ├── ThemePalette.java              # Light/Dark/AMOLED/DotGrid tokens, 5 WCAG AA accents, Prefs ("nfiles_prefs")
     ├── ExplorerAdapter.java           # 120 Hz ViewHolder ListView adapter (Header, Hero, Cats, Crumbs, List/Grid)
     ├── StorageAdapter.java            # 120 Hz Storage Breakdown adapter (Pie + sorted file list)
-    ├── FileRepository.java            # Async I/O: volumes, listing, search, categories, ZIP/unzip, copy/move, hashes, notes
-    ├── FileModels.java                # FileItem, VolumeInfo, QuickPeekInfo, ProgressInfo, ConflictInfo, HashResult, formatters
+    ├── FileRepository.java            # Async I/O: volumes, listing, search, categories, ZIP/unzip, copy/move, hashes, media/text I/O
+    ├── FileModels.java                # FileItem, VolumeInfo, QuickPeekInfo, TextReadResult, ProgressInfo, ConflictInfo, HashResult
     ├── ThumbnailLoader.java           # Async LruCache image/video thumbnail loader with EXIF rotation
     ├── NFilesProvider.java            # Zero-dependency ContentProvider (com.nfiles.app.provider)
-    ├── NFilesIcons.java               # Crisp Canvas vector icon renderer (incl. THREE_DOTS, PIN_SHORTCUT, EXPAND)
+    ├── NFilesIcons.java               # Crisp Canvas vector icon renderer (incl. THREE_DOTS, PIN_SHORTCUT, EXPAND, PAUSE, EDIT)
     ├── DotMatrixView.java             # Custom 5x5 DotMatrix Canvas typography view (titles & progress %)
     ├── DotMatrixBarView.java          # 30-dot storage progress widget
     ├── DotProgressBarView.java        # 120 Hz Canvas dot-matrix transfer & hash progress bar (2x16 / 1x12)
-    ├── ZoomImageView.java             # Native pinch-to-zoom, double-tap, and bounded drag-to-pan ImageView
+    ├── ZoomImageView.java             # Native pinch-to-zoom, double-tap, 1x horizontal swipe & bounded pan ImageView
     └── PieChartView.java              # Interactive Canvas storage pie chart
 ```
 
@@ -138,8 +147,6 @@
 
 ## 5. Recommended Next Roadmap Ideas
 
-- Built-in native PDF viewer (`PdfRenderer`) & mini dot-matrix audio player in Quick Peek.
-- Fullscreen image swipe next/previous across the current folder.
 - Batch rename + "Select All" button in selection bar.
 - Storage large-folders breakdown & duplicate-file finder.
 - Scroll position memory when navigating back up folders.

@@ -1,5 +1,27 @@
 # Changelog — NFiles (`com.nfiles.app`)
 
+## [v0.7.0] (`versionCode 13`) — 2026-12-10
+
+### Nuevas características — Quick Peek Media Pro & Visor Pro
+- **Visor PDF nativo integrado (`PdfViewerController`):**
+  - Vista previa interactiva de páginas PDF dentro de *Quick Peek* mediante `android.graphics.pdf.PdfRenderer` conectada a `ZoomImageView` (`1×`–`5×`), selector de página `‹ X / Y ›` y acceso directo al modo **Lectura** a pantalla completa (`1×`–`6×` con swipe horizontal entre páginas y caché LRU de 3 páginas sobre fondo blanco limpio).
+  - Gestión segura de PDFs protegidos/cifrados y apertura externa discreta opcional.
+- **Mini Reproductor de Audio DotMatrix con FFT PCM en tiempo real (`AudioDotEngine`, `DotEqualizerView`, `DotScrubberView`):**
+  - Reproducción nativa multiformato (`.mp3`, `.m4a`, `.opus`, `.ogg`, `.oga`, `.flac`, `.wav`, `.aac`, `.amr`, `.mka`, `.3ga`, `.aif`, etc.) usando `MediaExtractor` + `MediaCodec` + `AudioTrack`, con fallback automático a `MediaPlayer` para contenedores atípicos.
+  - **Espectrómetro DotMatrix `16×8` a 120 Hz** dirigido directamente por una **FFT Radix-2 de 1024 puntos** calculada en tiempo real sobre las muestras PCM decodificadas (espectro clásico izquierda → derecha de graves a agudos con caída suave y punto de pico por columna, **0 permisos nuevos / sin permiso de micrófono**).
+  - Barra interactiva táctil de **24 puntos Canvas** (cero sliders *Liquid Glass*), saltos `-10s` / `+10s`, inicio en pausa esperando al usuario, liberación inmediata al cerrar *Quick Peek* y pausa automática en segundo plano.
+- **Galería Swipe 120 Hz (`GalleryOverlayController`, `ZoomImageView`):**
+  - Deslizamiento lateral fluido a `1×` entre todas las imágenes de la carpeta actual (o hermana desde Favoritos/Espacio), con precarga de adyacentes, tira inferior de miniaturas cacheadas en `ThumbnailLoader`, estrella de favoritos sincronizada, compartir, propiedades directas y borrado in situ.
+- **Editor rápido nativo TXT / JSON / MD / Código (`TextEditorController`):**
+  - Compatible con todos los archivos de texto y código soportados (`.txt`, `.md`, `.json`, `.csv`, `.log`, `.xml`, `.html`, `.css`, `.js`, `.ts`, `.tsx`, `.jsx`, `.kt`, `.java`, `.py`, `.c`, `.cpp`, `.h`, `.sh`, `.yml`, `.yaml`, `.ini`, `.cfg`, `.conf`, `.gradle`, `.env`, `.toml`, `.properties`, `.sql`, hasta 2 MB).
+  - Gutter sincronizado en Canvas con números de línea para líneas visibles, barra interna **Buscar** (`‹`/`›` con salto y conteo), alternador de ajuste de línea, contador en vivo de líneas y bytes UTF-8, guardia ante cambios sin guardar y validador/formateador JSON en vivo (`org.json`).
+
+### Permisos, calidad y localización
+- Mantenidos estrictamente los mismos **5 permisos** de `v0.6.0` (cero `RECORD_AUDIO`, cero trackers y cero dependencias externas).
+- Añadidas **39 claves simétricas** en los **9 idiomas** (`AppStrings.java`), alcanzando **265 claves verificadas** en cada idioma.
+
+---
+
 ## [v0.6.0] (`versionCode 12`) — 2026-12-09
 
 ### Nuevas características — Auto-Updater nativo integrado

@@ -86,6 +86,16 @@ public class NFilesProvider extends ContentProvider {
         if (dot >= 0 && dot < name.length() - 1) {
             String ext = name.substring(dot + 1).toLowerCase(Locale.ROOT);
             if ("apk".equals(ext)) return "application/vnd.android.package-archive";
+            if ("pdf".equals(ext)) return "application/pdf";
+            if ("opus".equals(ext)) return "audio/opus";
+            if ("flac".equals(ext)) return "audio/flac";
+            if ("m4a".equals(ext)) return "audio/mp4";
+            if ("oga".equals(ext)) return "audio/ogg";
+            if ("mka".equals(ext)) return "audio/x-matroska";
+            if ("3ga".equals(ext)) return "audio/3gpp";
+            if ("md".equals(ext)) return "text/markdown";
+            if ("json".equals(ext)) return "application/json";
+            if ("yml".equals(ext) || "yaml".equals(ext)) return "text/yaml";
             String mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
             if (mime != null) return mime;
         }
