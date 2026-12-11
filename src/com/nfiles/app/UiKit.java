@@ -233,6 +233,8 @@ final class UiKit {
         overlay.animate().withEndAction(null);
         card.animate().cancel();
         overlay.setAlpha(0f);
+        card.setScaleX(1f);
+        card.setScaleY(1f);
         card.setTranslationY(ThemePalette.dp(overlay.getContext(), slideDp));
         card.setAlpha(0f);
         overlay.setVisibility(View.VISIBLE);

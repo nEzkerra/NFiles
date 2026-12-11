@@ -724,12 +724,19 @@ final class SettingsController {
         }
     }
 
+    View getSettingsScreen() {
+        return settingsScreen;
+    }
+
     void openSettings() {
         settingsOpen = true;
         host.onSettingsOpened();
         settingsScreen.animate().cancel();
         settingsScreen.animate().withEndAction(null);
         settingsScreen.scrollTo(0, 0);
+        settingsScreen.setScaleX(1f);
+        settingsScreen.setScaleY(1f);
+        settingsScreen.setTranslationY(0f);
         settingsScreen.setAlpha(0f);
         settingsScreen.setTranslationX(dp(24));
         settingsScreen.setVisibility(View.VISIBLE);
@@ -750,6 +757,41 @@ final class SettingsController {
                 .setInterpolator(UiKit.EASE_OUT)
                 .withEndAction(() -> {
                     settingsScreen.setVisibility(View.GONE);
+                    settingsScreen.setTranslationX(0f);
+                    settingsScreen.setTranslationY(0f);
+                    settingsScreen.setScaleX(1f);
+                    settingsScreen.setScaleY(1f);
+                    settingsScreen.setAlpha(1f);
+                    host.onSettingsClosed();
+                })
+                .start();
+    }
+
+    void closeSettingsFromPredictiveBack(boolean fromLeftEdge, Runnable onDone) {
+        if (!settingsOpen) {
+            if (onDone != null) onDone.run();
+            return;
+        }
+        settingsOpen = false;
+        host.onSyncBackgroundBlur();
+        float dir = fromLeftEdge ? 1f : -1f;
+        float exitX = dir * Math.max(dp(120), settingsScreen.getWidth() * 0.36f);
+        settingsScreen.animate().cancel();
+        settingsScreen.animate()
+                .translationX(exitX)
+                .scaleX(0.86f)
+                .scaleY(0.86f)
+                .alpha(0f)
+                .setDuration(155L)
+                .setInterpolator(UiKit.EASE_OUT)
+                .withEndAction(() -> {
+                    settingsScreen.setVisibility(View.GONE);
+                    settingsScreen.setTranslationX(0f);
+                    settingsScreen.setTranslationY(0f);
+                    settingsScreen.setScaleX(1f);
+                    settingsScreen.setScaleY(1f);
+                    settingsScreen.setAlpha(1f);
+                    if (onDone != null) onDone.run();
                     host.onSettingsClosed();
                 })
                 .start();

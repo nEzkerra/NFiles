@@ -41,7 +41,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 final class UpdateController {
 
-    static final String CURRENT_VERSION = "0.8.0";
+    static final String CURRENT_VERSION = "0.8.1";
     private static final String LATEST_RELEASE_API = "https://api.github.com/repos/nEzkerra/NFiles/releases/latest";
     private static final long AUTO_CHECK_INTERVAL_MS = 6L * 60L * 60L * 1000L;
     private static final int CONNECT_TIMEOUT_MS = 8000;

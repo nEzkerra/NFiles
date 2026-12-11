@@ -1,6 +1,6 @@
 # NFiles (`com.nfiles.app`) — Project Handoff & Architecture Guide
 
-> **Current Version:** `v0.8.0` (`versionCode 15`) — 100% Native Android (Pure Java, Android SDK 35, 120 Hz, zero WebView, zero external dependencies).
+> **Current Version:** `v0.8.1` (`versionCode 16`) — 100% Native Android (Pure Java, Android SDK 35, 120 Hz, zero WebView, zero external dependencies).
 > **Visible App Name:** `NFiles` (`android:label="NFiles"`)
 > **Android Package ID:** `com.nfiles.app`
 > **Primary Repository (GitHub):** `nEzkerra/NFiles` (public)
@@ -29,8 +29,8 @@
   - Always run strict lint verification: `javac -Xlint:all,-options,-deprecation -Werror` (must have 0 errors and 0 warnings).
 - **Mandatory Versioning & GitHub Release Policy:**
   - **Every code modification MUST bump the app version** (`android:versionCode` +1 and semantic `android:versionName`):
-    - **Minor modifications** (bug fixes, refactors, code cleanup, small adjustments): increment the patch number (e.g., `0.8.0` → `0.8.1`).
-    - **Major modifications** (significant new features or architectural changes): increment the minor/major number (e.g., `0.8.0` → `0.9.0`).
+    - **Minor modifications** (bug fixes, refactors, code cleanup, small adjustments): increment the patch number (e.g., `0.8.1` → `0.8.2`).
+    - **Major modifications** (significant new features or architectural changes): increment the minor/major number (e.g., `0.8.1` → `0.9.0`).
     - Keep all version references synchronized before building: `AndroidManifest.xml` (`versionCode` & `versionName`), `UpdateController.CURRENT_VERSION`, `CHANGELOG.md`, and `NFILES_HANDOFF.md` (`build.sh` reads `versionName` automatically from `AndroidManifest.xml` and honors `ANDROID_SDK_ROOT`/`ANDROID_HOME`).
   - **GitHub (`nEzkerra/NFiles`) + GitHub Releases + GitHub Actions is the primary release flow:**
     - Commit source changes cleanly to GitHub (never commit `build/`, `*.keystore`, `*.jks`, `.signing.env`, or `*.apk`).
@@ -39,14 +39,14 @@
 
 ---
 
-## 2. Implemented Feature Set (Up to `v0.8.0`)
+## 2. Implemented Feature Set (Up to `v0.8.1`)
 
 1. **Main File Explorer (`MainActivity.java`, `ExplorerAdapter.java`, `FileRepository.java`):**
    - Multi-volume switcher pills (`INT`, `SD`, `USB` / OTG) with live storage usage.
    - **Hero Storage Widget:** 30-dot matrix bar (`DotMatrixBarView`) + circular accent button with perfectly centered `USADO / XX% / ANALIZAR ›` text (opens Storage Breakdown).
    - **Category Filter Pills:** Images, Videos, ZIP/RAR, Docs.
    - **Navigable Subfolder Breadcrumbs & Scroll Position Memory:** Horizontal scrollable pill path (`INT › DCIM › Camera`) backed by a 64-entry bounded LRU `ScrollAnchor(index, topPx, viewMode)` cache that remembers exact scroll offsets across folder navigation, ancestor breadcrumb taps, volume switches, and search/category exits while keeping `pendingRevealPath` at absolute priority.
-   - **Native Predictive Back Gesture (API 33+ / 34+):** `android:enableOnBackInvokedCallback="true"` with isolated `OnBackInvokedCallback` / `OnBackAnimationCallback` dynamically synchronized via `syncBackCallbackState()`, allowing native Android Back-to-Home animation at root when idle.
+   - **Native 120 Hz Predictive Back Gesture with Parent-Folder Peek (API 33+ / 34+):** `android:enableOnBackInvokedCallback="true"` with isolated `OnBackInvokedCallback` / `OnBackAnimationCallback` dynamically synchronized via `syncBackCallbackState()` (native Android Back-to-Home at root), GPU `LAYER_TYPE_HARDWARE` rounded-card physics, bounded 6-level LRU parent-folder snapshot reveal (`backPeekIv` + parallax), deferred listing swap for zero-flicker exit, and continuous exits for Settings, Storage, and Modals.
    - **Async Real Thumbnails (`ThumbnailLoader.java`):** `LruCache`-backed async image & video thumbnail decoding with EXIF orientation support and circular `▶` badge on videos, rendered in both List and 2-Column Grid views.
    - **Minimal 3-Dot Quick Peek Icon:** All file/folder rows and grid cards use crisp 3 vertical dots (`NFilesIcons.THREE_DOTS`) while Quick Settings keeps `NFilesIcons.EYE` for Hidden Files.
    - **Real-Time Search:** Debounced (200 ms) search across the active volume showing relative folder paths.
@@ -95,9 +95,9 @@
 │   └── workflows/
 │       └── release.yml          # Automated APK build, lint/perm/v3 gates & Release upload
 ├── .gitignore                   # Excludes build/, *.keystore, *.jks, .signing.env, *.apk
-├── AndroidManifest.xml          # package="com.nfiles.app", label="NFiles", v0.8.0 (code 15), singleTop, predictive back
+├── AndroidManifest.xml          # package="com.nfiles.app", label="NFiles", v0.8.1 (code 16), singleTop, predictive back
 ├── build.sh                     # Offline SDK 35 build & v3 signing script (env/.signing.env + debug fallback)
-├── CHANGELOG.md                 # Full release history (v0.4.0 – v0.8.0)
+├── CHANGELOG.md                 # Full release history (v0.4.0 – v0.8.1)
 ├── NFILES_HANDOFF.md            # This handoff document
 ├── README.md                    # GitHub project overview & build instructions
 ├── res/

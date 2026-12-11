@@ -4,7 +4,7 @@
 ![Language](https://img.shields.io/badge/Java-100%25%20Nativo-111111?style=flat-square)
 ![Refresh Rate](https://img.shields.io/badge/UI-120%20Hz%20DotMatrix-111111?style=flat-square)
 ![Dependencies](https://img.shields.io/badge/Dependencias-Cero-111111?style=flat-square)
-![Latest Version](https://img.shields.io/badge/Versión-v0.8.0-D71921?style=flat-square)
+![Latest Version](https://img.shields.io/badge/Versión-v0.8.1-D71921?style=flat-square)
 
 Explorador de archivos nativo para Android desarrollado en **Java puro**, sin dependencias externas ni Gradle, optimizado para pantallas a **120 Hz** y diseñado bajo una estética minimalista monocroma con tipografía editorial y matricial **DotMatrix**.
 

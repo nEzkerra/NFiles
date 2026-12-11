@@ -1,5 +1,18 @@
 # Changelog — NFiles (`com.nfiles.app`)
 
+## [v0.8.1] (`versionCode 16`) — 2026-12-11
+
+### Corrección y mejora del gesto atrás predictivo a 120 Hz (`MainActivity`, `SettingsController`, `UiKit`)
+- **Previsualización real de la carpeta anterior al deslizar hacia atrás:**
+  - Envoltorio `explorerViewport` con capa inferior `backPeekIv` + `backPeekScrim` alimentada por una caché LRU ligera (`folderPeekSnapshots`, máx. 6 niveles, `RGB_565` a escala 0.75×, invalidada automáticamente al cambiar tema/fondo/idioma/vista).
+  - Al deslizar hacia atrás desde cualquier subcarpeta, búsqueda o categoría, se revela en tiempo real la carpeta padre real debajo con efecto parallax suave y aclarado progresivo del scrim.
+- **Fluidez real 120 Hz sin saltos ni tirones:**
+  - Composición acelerada por GPU (`LAYER_TYPE_HARDWARE`) durante el gesto, curva desacelerada estilo Material 3 Predictive Back, pivote adaptado al borde del gesto, esquinas redondeadas progresivas (`dp(24)`) y borde sutil monocromo (`theme.border`) visible incluso en modo AMOLED.
+  - Eliminado el salto hacia atrás al soltar el dedo: la carpeta saliente continúa su desplazamiento hacia fuera de forma continua mientras la nueva lectura del directorio se mantiene en espera hasta finalizar la salida (`150 ms`), sustituyendo la instantánea por el `ListView` real (ya posicionado en su `ScrollAnchor`) en el mismo frame sin parpadeo.
+  - Extendido también a **Ajustes** (`SettingsController`), **Almacenamiento** (`storageScreen`) revelando `mainStage` detrás, y modales (`modalCard`) con salida continua sin salto.
+
+---
+
 ## [v0.8.0] (`versionCode 15`) — 2026-12-11
 
 ### Nuevas características — Selección rápida, Atrás predictivo y Memoria de scroll

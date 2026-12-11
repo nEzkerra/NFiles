@@ -9,7 +9,9 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Outline;
 import android.graphics.RenderEffect;
 import android.graphics.Shader;
 import android.graphics.Typeface;
@@ -29,6 +31,7 @@ import android.view.Display;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewOutlineProvider;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
@@ -70,6 +73,7 @@ public class MainActivity extends Activity {
 
     private static final int REQ_LEGACY_STORAGE = 1001;
     private static final int MAX_SCROLL_ANCHORS = 64;
+    private static final int MAX_PEEK_SNAPSHOTS = 6;
     static final String EXTRA_OPEN_FOLDER_PATH = "com.nfiles.app.OPEN_FOLDER";
 
     private static final class ScrollAnchor {
@@ -81,6 +85,39 @@ public class MainActivity extends Activity {
             this.index = index;
             this.topPx = topPx;
             this.viewMode = viewMode;
+        }
+    }
+
+    private static final class PeekSnapshot {
+        final Bitmap bitmap;
+        final String styleSig;
+
+        PeekSnapshot(Bitmap bitmap, String styleSig) {
+            this.bitmap = bitmap;
+            this.styleSig = styleSig;
+        }
+    }
+
+    private static final class DynamicCornerOutlineProvider extends ViewOutlineProvider {
+        private float radiusPx = 0f;
+
+        boolean setRadiusPx(float newRadius) {
+            float clamped = Math.max(0f, newRadius);
+            if (Math.abs(clamped - radiusPx) < 0.5f) return false;
+            radiusPx = clamped;
+            return true;
+        }
+
+        void reset() {
+            radiusPx = 0f;
+        }
+
+        @Override
+        public void getOutline(View view, Outline outline) {
+            int w = view.getWidth();
+            int h = view.getHeight();
+            if (w <= 0 || h <= 0) return;
+            outline.setRoundRect(0, 0, w, h, radiusPx);
         }
     }
 
@@ -146,10 +183,33 @@ public class MainActivity extends Activity {
             };
     private boolean pendingRestoreScroll = false;
 
+    // Bounded LRU Parent-Folder Snapshots for real 120 Hz Predictive Back reveal
+    private final LinkedHashMap<String, PeekSnapshot> folderPeekSnapshots =
+            new LinkedHashMap<String, PeekSnapshot>(8, 0.75f, true) {
+                private static final long serialVersionUID = 1L;
+
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, PeekSnapshot> eldest) {
+                    return size() > MAX_PEEK_SNAPSHOTS;
+                }
+            };
+    private String lastAppliedPeekStyleSig = "";
+
     // Predictive Back state (API 33+ / 34+ isolated from API < 33 ART verification)
     private Object backInvokedCallback;
     private boolean backCallbackRegistered = false;
     private View backAnimTarget;
+    private View backRevealUnderlay;
+    private final DynamicCornerOutlineProvider backOutlineProvider = new DynamicCornerOutlineProvider();
+    private boolean backSwipeFromLeft = true;
+    private float backStartTouchY = 0f;
+    private int predictiveCommitToken = 0;
+    private boolean predictiveExitAnimRunning = false;
+    private boolean predictiveAwaitingReveal = false;
+    private boolean predictiveHasPeek = false;
+    private List<FileItem> predictivePendingItems;
+    private boolean predictivePendingResetScroll = false;
+    private Runnable predictiveFailsafeRunnable;
 
     private boolean selectMode = false;
     private final Set<String> selectedPaths = new HashSet<>();
@@ -181,6 +241,10 @@ public class MainActivity extends Activity {
     private ImageView clearSearchBtn;
     private ImageView qsBtn;
     private ImageView qsUpdateBadge;
+    private FrameLayout explorerViewport;
+    private ImageView backPeekIv;
+    private View backPeekScrim;
+    private FrameLayout explorerListContainer;
     private ListView explorerList;
     private ExplorerAdapter explorerAdapter;
 
@@ -707,6 +771,7 @@ public class MainActivity extends Activity {
             public void beforeTextChanged(CharSequence s, int start, int count, int after) {
                 if (!suppressSearchEvent && (s == null || s.toString().trim().isEmpty()) && after > 0) {
                     saveCurrentScrollPosition();
+                    captureFolderPeekSnapshot(currentPath);
                 }
             }
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
@@ -758,7 +823,23 @@ public class MainActivity extends Activity {
 
         topBar.addView(qsBtnWrap, new LinearLayout.LayoutParams(dp(44), dp(44)));
 
-        // Main Recycled 120 Hz Explorer ListView
+        // Main Recycled 120 Hz Explorer ListView wrapped with Predictive Back parent-folder peek layer
+        explorerViewport = new FrameLayout(this);
+        explorerViewport.setClipChildren(true);
+
+        backPeekIv = new ImageView(this);
+        backPeekIv.setScaleType(ImageView.ScaleType.FIT_XY);
+        backPeekIv.setVisibility(View.GONE);
+        explorerViewport.addView(backPeekIv, UiKit.matchParent());
+
+        backPeekScrim = new View(this);
+        backPeekScrim.setBackgroundColor(Color.BLACK);
+        backPeekScrim.setAlpha(0f);
+        backPeekScrim.setVisibility(View.GONE);
+        explorerViewport.addView(backPeekScrim, UiKit.matchParent());
+
+        explorerListContainer = new FrameLayout(this);
+
         explorerList = new ListView(this);
         explorerList.setDivider(null);
         explorerList.setDividerHeight(0);
@@ -793,7 +874,9 @@ public class MainActivity extends Activity {
             @Override public void onToggleSelectClick(FileItem item) { toggleSelectPath(item.path); }
         });
         explorerList.setAdapter(explorerAdapter);
-        explorerColumn.addView(explorerList, new LinearLayout.LayoutParams(
+        explorerListContainer.addView(explorerList, UiKit.matchParent());
+        explorerViewport.addView(explorerListContainer, UiKit.matchParent());
+        explorerColumn.addView(explorerViewport, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         buildSelectionBar();
@@ -1092,8 +1175,14 @@ public class MainActivity extends Activity {
         updateSystemBarAppearance(!theme.dark);
         Drawable rootBg = theme.createRootBackground(this);
         rootContainer.setBackground(rootBg);
+        explorerListContainer.setBackground(theme.createRootBackground(this));
         storageScreen.setBackground(theme.createRootBackground(this));
         permissionScreen.setBackground(theme.createRootBackground(this));
+        String styleSig = currentPeekStyleSig();
+        if (!styleSig.equals(lastAppliedPeekStyleSig)) {
+            lastAppliedPeekStyleSig = styleSig;
+            folderPeekSnapshots.clear();
+        }
 
         favBtn.setContentDescription(strings.get("favorites_header"));
         syncFavButtonIcon();
@@ -1250,6 +1339,52 @@ public class MainActivity extends Activity {
         return path.startsWith(prefix);
     }
 
+    private String currentPeekStyleSig() {
+        int w = explorerListContainer != null ? explorerListContainer.getWidth() : 0;
+        int h = explorerListContainer != null ? explorerListContainer.getHeight() : 0;
+        return theme.dark + "|" + bgMode + "|" + accentKey + "|" + viewMode + "|" + langMode + "|" + w + "x" + h;
+    }
+
+    private void captureFolderPeekSnapshot(String path) {
+        if (explorerListContainer == null || path == null || path.isEmpty()) return;
+        if (!getSearchQuery().isEmpty() || activeCategory != null) return;
+        if (predictiveExitAnimRunning) return;
+        int w = explorerListContainer.getWidth();
+        int h = explorerListContainer.getHeight();
+        if (w <= 0 || h <= 0) return;
+        try {
+            float scale = 0.75f;
+            int bw = Math.max(1, Math.round(w * scale));
+            int bh = Math.max(1, Math.round(h * scale));
+            Bitmap bmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.RGB_565);
+            Canvas canvas = new Canvas(bmp);
+            canvas.scale(scale, scale);
+            explorerListContainer.draw(canvas);
+            folderPeekSnapshots.put(path, new PeekSnapshot(bmp, currentPeekStyleSig()));
+        } catch (OutOfMemoryError | RuntimeException ignored) {
+        }
+    }
+
+    private Bitmap getValidFolderPeekSnapshot(String path) {
+        if (path == null || path.isEmpty()) return null;
+        PeekSnapshot snap = folderPeekSnapshots.get(path);
+        if (snap == null || snap.bitmap == null || snap.bitmap.isRecycled()) return null;
+        if (!currentPeekStyleSig().equals(snap.styleSig)) return null;
+        return snap.bitmap;
+    }
+
+    private String resolvePredictiveParentPath() {
+        if (!getSearchQuery().isEmpty() || activeCategory != null) {
+            return currentPath;
+        }
+        if (activeVolume != null && currentPath != null && !currentPath.equals(activeVolume.rootPath)) {
+            int slash = currentPath.lastIndexOf('/');
+            String parent = slash > 0 ? currentPath.substring(0, slash) : activeVolume.rootPath;
+            return parent.startsWith(activeVolume.rootPath) ? parent : activeVolume.rootPath;
+        }
+        return null;
+    }
+
     // ============================================================
     // EXPLORER DATA LOADING, SORTING & NAVIGATION
     // ============================================================
@@ -1317,33 +1452,55 @@ public class MainActivity extends Activity {
 
         listingLoading = false;
         repo.listDirectoryAsync(currentPath, showHidden, seq, items -> {
-            listingLoading = false;
-            currentItems = items;
-            renderExplorer(false);
-            if (pendingRevealPath != null) {
-                int pos = explorerAdapter.findRowPositionForPath(pendingRevealPath);
-                pendingRevealPath = null;
-                pendingRestoreScroll = false;
-                if (pos >= 0) {
-                    explorerList.post(() -> explorerList.setSelectionFromTop(pos, dp(104)));
-                } else if (resetScroll) {
-                    explorerList.setSelection(0);
-                }
-            } else if (pendingRestoreScroll) {
-                pendingRestoreScroll = false;
-                ScrollAnchor anchor = scrollAnchors.get(currentPath);
-                int count = explorerAdapter.getCount();
-                if (anchor != null && viewMode.equals(anchor.viewMode) && count > 0) {
-                    int clampedIndex = Math.max(0, Math.min(anchor.index, count - 1));
-                    int topPx = anchor.topPx;
-                    explorerList.post(() -> explorerList.setSelectionFromTop(clampedIndex, topPx));
-                } else {
-                    explorerList.setSelection(0);
-                }
-            } else if (resetScroll) {
-                explorerList.setSelection(0);
+            if (predictiveExitAnimRunning) {
+                predictivePendingItems = items;
+                predictivePendingResetScroll = resetScroll;
+                return;
             }
+            applyDirectoryListingResult(items, resetScroll, predictiveCommitToken, predictiveAwaitingReveal);
         });
+    }
+
+    private void applyDirectoryListingResult(List<FileItem> items, boolean resetScroll,
+                                             int commitToken, boolean revealPredictiveOnPost) {
+        listingLoading = false;
+        currentItems = items;
+        renderExplorer(false);
+        Runnable finishReveal = revealPredictiveOnPost
+                ? () -> revealExplorerAfterPredictiveCommit(commitToken)
+                : null;
+        if (pendingRevealPath != null) {
+            int pos = explorerAdapter.findRowPositionForPath(pendingRevealPath);
+            pendingRevealPath = null;
+            pendingRestoreScroll = false;
+            if (pos >= 0) {
+                explorerList.post(() -> {
+                    explorerList.setSelectionFromTop(pos, dp(104));
+                    if (finishReveal != null) finishReveal.run();
+                });
+            } else {
+                if (resetScroll) explorerList.setSelection(0);
+                if (finishReveal != null) explorerList.post(finishReveal);
+            }
+        } else if (pendingRestoreScroll) {
+            pendingRestoreScroll = false;
+            ScrollAnchor anchor = scrollAnchors.get(currentPath);
+            int count = explorerAdapter.getCount();
+            if (anchor != null && viewMode.equals(anchor.viewMode) && count > 0) {
+                int clampedIndex = Math.max(0, Math.min(anchor.index, count - 1));
+                int topPx = anchor.topPx;
+                explorerList.post(() -> {
+                    explorerList.setSelectionFromTop(clampedIndex, topPx);
+                    if (finishReveal != null) finishReveal.run();
+                });
+            } else {
+                explorerList.setSelection(0);
+                if (finishReveal != null) explorerList.post(finishReveal);
+            }
+        } else {
+            if (resetScroll) explorerList.setSelection(0);
+            if (finishReveal != null) explorerList.post(finishReveal);
+        }
     }
 
     private String getSearchQuery() {
@@ -1370,6 +1527,7 @@ public class MainActivity extends Activity {
     private void switchVolume(String id) {
         for (VolumeInfo v : volumes) {
             if (v.id.equals(id)) {
+                cancelActivePredictiveTransitionImmediate();
                 saveCurrentScrollPosition();
                 resetSearchBox();
                 activeVolume = v;
@@ -1386,9 +1544,13 @@ public class MainActivity extends Activity {
     }
 
     private void openFolderPath(String path) {
+        cancelActivePredictiveTransitionImmediate();
         saveCurrentScrollPosition();
         boolean returningToAncestor = (isAncestorPath(path, currentPath) || path.equals(currentPath))
                 && scrollAnchors.containsKey(path);
+        if (!returningToAncestor) {
+            captureFolderPeekSnapshot(currentPath);
+        }
         resetSearchBox();
         activeCategory = null;
         currentPath = path;
@@ -1401,6 +1563,7 @@ public class MainActivity extends Activity {
 
     private void goToItemLocation(String parentPath, String targetPath) {
         if (parentPath == null || parentPath.isEmpty()) return;
+        cancelActivePredictiveTransitionImmediate();
         closeModal();
         if (storageOpen) {
             storageOpen = false;
@@ -1437,7 +1600,9 @@ public class MainActivity extends Activity {
     }
 
     private void filterCategory(String catId) {
+        cancelActivePredictiveTransitionImmediate();
         saveCurrentScrollPosition();
+        captureFolderPeekSnapshot(currentPath);
         resetSearchBox();
         activeCategory = catId.equals(activeCategory) ? null : catId;
         selectMode = false;
@@ -1460,6 +1625,7 @@ public class MainActivity extends Activity {
         }
         if (activeVolume == null || currentPath.equals(activeVolume.rootPath)) return;
         scrollAnchors.remove(currentPath);
+        folderPeekSnapshots.remove(currentPath);
         int slash = currentPath.lastIndexOf('/');
         String parent = slash > 0 ? currentPath.substring(0, slash) : activeVolume.rootPath;
         currentPath = parent.startsWith(activeVolume.rootPath) ? parent : activeVolume.rootPath;
@@ -1768,6 +1934,9 @@ public class MainActivity extends Activity {
         fabModalsCtrl.setFabVisible(false);
         storageScreen.animate().cancel();
         storageScreen.animate().withEndAction(null);
+        storageScreen.setScaleX(1f);
+        storageScreen.setScaleY(1f);
+        storageScreen.setTranslationX(0f);
         storageScreen.setAlpha(0f);
         storageScreen.setTranslationY(dp(22));
         storageScreen.setVisibility(View.VISIBLE);
@@ -1790,6 +1959,41 @@ public class MainActivity extends Activity {
                 .setInterpolator(UiKit.EASE_OUT)
                 .withEndAction(() -> {
                     storageScreen.setVisibility(View.GONE);
+                    storageScreen.setTranslationX(0f);
+                    storageScreen.setTranslationY(0f);
+                    storageScreen.setScaleX(1f);
+                    storageScreen.setScaleY(1f);
+                    storageScreen.setAlpha(1f);
+                    if (!settingsCtrl.isSettingsOpen() && selectedPaths.isEmpty()) fabModalsCtrl.setFabVisible(true);
+                })
+                .start();
+    }
+
+    private void closeStorageScreenFromPredictiveBack(boolean fromLeftEdge, Runnable onDone) {
+        if (!storageOpen) {
+            if (onDone != null) onDone.run();
+            return;
+        }
+        storageOpen = false;
+        syncBackCallbackState();
+        float dir = fromLeftEdge ? 1f : -1f;
+        float exitX = dir * Math.max(dp(120), storageScreen.getWidth() * 0.36f);
+        storageScreen.animate().cancel();
+        storageScreen.animate()
+                .translationX(exitX)
+                .scaleX(0.86f)
+                .scaleY(0.86f)
+                .alpha(0f)
+                .setDuration(155L)
+                .setInterpolator(UiKit.EASE_OUT)
+                .withEndAction(() -> {
+                    storageScreen.setVisibility(View.GONE);
+                    storageScreen.setTranslationX(0f);
+                    storageScreen.setTranslationY(0f);
+                    storageScreen.setScaleX(1f);
+                    storageScreen.setScaleY(1f);
+                    storageScreen.setAlpha(1f);
+                    if (onDone != null) onDone.run();
                     if (!settingsCtrl.isSettingsOpen() && selectedPaths.isEmpty()) fabModalsCtrl.setFabVisible(true);
                 })
                 .start();
@@ -2056,6 +2260,7 @@ public class MainActivity extends Activity {
 
     private void unregisterBackCallback() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return;
+        cancelActivePredictiveTransitionImmediate();
         resetPredictiveBackTarget(false);
         if (backCallbackRegistered && backInvokedCallback != null) {
             PredictiveBackApi33.unregister(this, backInvokedCallback);
@@ -2070,36 +2275,218 @@ public class MainActivity extends Activity {
             return null;
         }
         if (modalOpen) return modalCard;
-        if (quickPanels.isQsOpen() || quickPanels.isFavOpen() || settingsCtrl.isSettingsOpen()) {
+        if (quickPanels.isQsOpen() || quickPanels.isFavOpen()) {
             return null;
         }
+        if (settingsCtrl.isSettingsOpen()) return settingsCtrl.getSettingsScreen();
         if (storageOpen) return storageScreen;
         if (fabModalsCtrl.isFabBubblesOpen() || selectMode || !selectedPaths.isEmpty()) {
             return null;
         }
         if (!getSearchQuery().isEmpty() || activeCategory != null
                 || (activeVolume != null && !currentPath.equals(activeVolume.rootPath))) {
-            return explorerList;
+            return explorerListContainer;
         }
         return null;
     }
 
-    private void onPredictiveBackStarted() {
-        resetPredictiveBackTarget(false);
-        backAnimTarget = resolvePredictiveBackTarget();
+    private void preparePredictiveCardView(View card, boolean fromLeftEdge) {
+        if (card == null) return;
+        card.animate().cancel();
+        card.animate().withEndAction(null);
+        int w = card.getWidth();
+        int h = card.getHeight();
+        if (w > 0 && h > 0) {
+            card.setPivotX(fromLeftEdge ? (w * 0.85f) : (w * 0.15f));
+            card.setPivotY(h * 0.5f);
+        }
+        backOutlineProvider.reset();
+        card.setOutlineProvider(backOutlineProvider);
+        card.setClipToOutline(true);
+        card.setElevation(dp(10));
+        card.setForeground(ThemePalette.rounded(Color.TRANSPARENT, dp(24), dp(1), theme.border));
+        card.setLayerType(View.LAYER_TYPE_HARDWARE, null);
     }
 
-    private void onPredictiveBackProgressed(float progress, boolean fromLeftEdge) {
-        if (backAnimTarget == null) return;
-        float clamped = Math.max(0f, Math.min(1f, progress));
-        if (backAnimTarget == modalCard) {
-            backAnimTarget.setTranslationY(clamped * dp(26));
+    private void cleanupPredictiveCardView(View card) {
+        if (card == null) return;
+        card.animate().cancel();
+        card.animate().withEndAction(null);
+        card.setTranslationX(0f);
+        card.setTranslationY(0f);
+        card.setScaleX(1f);
+        card.setScaleY(1f);
+        card.setAlpha(1f);
+        card.setElevation(0f);
+        card.setForeground(null);
+        card.setClipToOutline(false);
+        card.setOutlineProvider(ViewOutlineProvider.BACKGROUND);
+        card.setLayerType(View.LAYER_TYPE_NONE, null);
+        if (card.getWidth() > 0 && card.getHeight() > 0) {
+            card.setPivotX(card.getWidth() * 0.5f);
+            card.setPivotY(card.getHeight() * 0.5f);
+        }
+    }
+
+    private void hideBackPeekUnderlay() {
+        if (backPeekIv != null) {
+            backPeekIv.animate().cancel();
+            backPeekIv.animate().withEndAction(null);
+            backPeekIv.setVisibility(View.GONE);
+            backPeekIv.setImageDrawable(null);
+            backPeekIv.setTranslationX(0f);
+            backPeekIv.setScaleX(1f);
+            backPeekIv.setScaleY(1f);
+            backPeekIv.setLayerType(View.LAYER_TYPE_NONE, null);
+        }
+        if (backPeekScrim != null) {
+            backPeekScrim.animate().cancel();
+            backPeekScrim.setAlpha(0f);
+            backPeekScrim.setVisibility(View.GONE);
+        }
+    }
+
+    private void resetMainStageUnderlay(boolean animate) {
+        if (mainStage == null) return;
+        mainStage.animate().cancel();
+        mainStage.animate().withEndAction(null);
+        if (animate) {
+            mainStage.animate()
+                    .translationX(0f).scaleX(1f).scaleY(1f)
+                    .setDuration(155L)
+                    .setInterpolator(UiKit.EASE_OUT)
+                    .withEndAction(() -> mainStage.setLayerType(View.LAYER_TYPE_NONE, null))
+                    .start();
         } else {
-            float dir = fromLeftEdge ? 1f : -1f;
-            backAnimTarget.setTranslationX(dir * clamped * dp(18));
-            float scale = 1f - (clamped * 0.02f);
-            backAnimTarget.setScaleX(scale);
-            backAnimTarget.setScaleY(scale);
+            mainStage.setTranslationX(0f);
+            mainStage.setScaleX(1f);
+            mainStage.setScaleY(1f);
+            mainStage.setLayerType(View.LAYER_TYPE_NONE, null);
+        }
+    }
+
+    private void cancelActivePredictiveTransitionImmediate() {
+        if (predictiveFailsafeRunnable != null) {
+            mainHandler.removeCallbacks(predictiveFailsafeRunnable);
+            predictiveFailsafeRunnable = null;
+        }
+        List<FileItem> deferred = predictivePendingItems;
+        boolean deferredReset = predictivePendingResetScroll;
+        predictivePendingItems = null;
+        predictivePendingResetScroll = false;
+        if (predictiveExitAnimRunning || predictiveAwaitingReveal
+                || (backPeekIv != null && backPeekIv.getVisibility() == View.VISIBLE)) {
+            predictiveCommitToken++;
+            predictiveExitAnimRunning = false;
+            predictiveAwaitingReveal = false;
+            predictiveHasPeek = false;
+            cleanupPredictiveCardView(explorerListContainer);
+            hideBackPeekUnderlay();
+        }
+        if (deferred != null) {
+            applyDirectoryListingResult(deferred, deferredReset, predictiveCommitToken, false);
+        }
+    }
+
+    private void onPredictiveBackStarted(float touchY, boolean fromLeftEdge) {
+        cancelActivePredictiveTransitionImmediate();
+        resetPredictiveBackTarget(false);
+        backSwipeFromLeft = fromLeftEdge;
+        backStartTouchY = touchY;
+        backAnimTarget = resolvePredictiveBackTarget();
+        backRevealUnderlay = null;
+        if (backAnimTarget == null) return;
+
+        float dir = fromLeftEdge ? 1f : -1f;
+        if (backAnimTarget == explorerListContainer) {
+            Bitmap parentSnap = getValidFolderPeekSnapshot(resolvePredictiveParentPath());
+            if (parentSnap != null) {
+                backPeekIv.animate().cancel();
+                backPeekIv.setImageBitmap(parentSnap);
+                backPeekIv.setVisibility(View.VISIBLE);
+                backPeekIv.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+                int pw = explorerViewport.getWidth();
+                int ph = explorerViewport.getHeight();
+                if (pw > 0 && ph > 0) {
+                    backPeekIv.setPivotX(pw * 0.5f);
+                    backPeekIv.setPivotY(ph * 0.5f);
+                }
+                backPeekIv.setScaleX(0.965f);
+                backPeekIv.setScaleY(0.965f);
+                backPeekIv.setTranslationX(-dir * dp(26));
+                backPeekScrim.animate().cancel();
+                backPeekScrim.setAlpha(theme.dark ? 0.36f : 0.22f);
+                backPeekScrim.setVisibility(View.VISIBLE);
+                backRevealUnderlay = backPeekIv;
+            }
+            preparePredictiveCardView(explorerListContainer, fromLeftEdge);
+        } else if (backAnimTarget == storageScreen || backAnimTarget == settingsCtrl.getSettingsScreen()) {
+            mainStage.animate().cancel();
+            mainStage.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+            int mw = mainStage.getWidth();
+            int mh = mainStage.getHeight();
+            if (mw > 0 && mh > 0) {
+                mainStage.setPivotX(mw * 0.5f);
+                mainStage.setPivotY(mh * 0.5f);
+            }
+            mainStage.setScaleX(0.965f);
+            mainStage.setScaleY(0.965f);
+            mainStage.setTranslationX(-dir * dp(22));
+            backRevealUnderlay = mainStage;
+            preparePredictiveCardView(backAnimTarget, fromLeftEdge);
+        } else if (backAnimTarget == modalCard) {
+            modalCard.animate().cancel();
+            modalOverlay.animate().cancel();
+            modalCard.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+            if (modalCard.getWidth() > 0 && modalCard.getHeight() > 0) {
+                modalCard.setPivotX(modalCard.getWidth() * 0.5f);
+                modalCard.setPivotY(modalCard.getHeight());
+            }
+        }
+    }
+
+    private void onPredictiveBackProgressed(float progress, float touchY, boolean fromLeftEdge) {
+        if (backAnimTarget == null) return;
+        float p = Math.max(0f, Math.min(1f, progress));
+        float eased = 1f - (1f - p) * (1f - p);
+        backSwipeFromLeft = fromLeftEdge;
+
+        if (backAnimTarget == modalCard) {
+            modalCard.setTranslationY(eased * dp(44));
+            float s = 1f - (eased * 0.04f);
+            modalCard.setScaleX(s);
+            modalCard.setScaleY(s);
+            modalOverlay.setAlpha(1f - (eased * 0.30f));
+            return;
+        }
+
+        float dir = fromLeftEdge ? 1f : -1f;
+        int w = backAnimTarget.getWidth();
+        float scale = 1f - (eased * 0.10f);
+        float tx = dir * eased * Math.max(dp(44), w * 0.14f);
+        float maxDy = dp(22);
+        float ty = Math.max(-maxDy, Math.min(maxDy, (touchY - backStartTouchY) * 0.08f));
+
+        backAnimTarget.setScaleX(scale);
+        backAnimTarget.setScaleY(scale);
+        backAnimTarget.setTranslationX(tx);
+        backAnimTarget.setTranslationY(ty);
+
+        float radius = dp(24) * Math.min(1f, eased * 2.4f);
+        if (backOutlineProvider.setRadiusPx(radius)) {
+            backAnimTarget.invalidateOutline();
+        }
+
+        if (backRevealUnderlay != null) {
+            float underScale = 0.965f + (eased * 0.035f);
+            float underShift = (backRevealUnderlay == backPeekIv ? dp(26) : dp(22));
+            backRevealUnderlay.setScaleX(underScale);
+            backRevealUnderlay.setScaleY(underScale);
+            backRevealUnderlay.setTranslationX(-dir * (1f - eased) * underShift);
+            if (backRevealUnderlay == backPeekIv) {
+                float maxScrim = theme.dark ? 0.36f : 0.22f;
+                backPeekScrim.setAlpha(maxScrim * (1f - eased));
+            }
         }
     }
 
@@ -2108,27 +2495,186 @@ public class MainActivity extends Activity {
     }
 
     private void onPredictiveBackInvoked() {
-        resetPredictiveBackTarget(false);
+        View target = backAnimTarget;
+        View underlay = backRevealUnderlay;
+        boolean fromLeft = backSwipeFromLeft;
+        backAnimTarget = null;
+        backRevealUnderlay = null;
+
+        if (target == explorerListContainer) {
+            final int token = ++predictiveCommitToken;
+            final boolean hasPeek = (underlay == backPeekIv && backPeekIv.getVisibility() == View.VISIBLE);
+            predictiveExitAnimRunning = true;
+            predictiveAwaitingReveal = true;
+            predictiveHasPeek = hasPeek;
+            predictivePendingItems = null;
+            predictivePendingResetScroll = false;
+
+            float dir = fromLeft ? 1f : -1f;
+            float exitX = dir * Math.max(dp(120), explorerListContainer.getWidth() * 0.36f);
+
+            if (hasPeek) {
+                backPeekIv.animate()
+                        .translationX(0f).scaleX(1f).scaleY(1f)
+                        .setDuration(145L)
+                        .setInterpolator(UiKit.EASE_OUT)
+                        .start();
+                backPeekScrim.animate()
+                        .alpha(0f)
+                        .setDuration(145L)
+                        .setInterpolator(UiKit.EASE_OUT)
+                        .start();
+            }
+
+            explorerListContainer.animate().cancel();
+            explorerListContainer.animate()
+                    .translationX(exitX)
+                    .scaleX(0.86f)
+                    .scaleY(0.86f)
+                    .alpha(0f)
+                    .setDuration(150L)
+                    .setInterpolator(UiKit.EASE_OUT)
+                    .withEndAction(() -> {
+                        if (token != predictiveCommitToken) return;
+                        predictiveExitAnimRunning = false;
+                        if (predictivePendingItems != null) {
+                            List<FileItem> deferred = predictivePendingItems;
+                            boolean deferredReset = predictivePendingResetScroll;
+                            predictivePendingItems = null;
+                            predictivePendingResetScroll = false;
+                            applyDirectoryListingResult(deferred, deferredReset, token, true);
+                        }
+                    })
+                    .start();
+
+            if (predictiveFailsafeRunnable != null) mainHandler.removeCallbacks(predictiveFailsafeRunnable);
+            predictiveFailsafeRunnable = () -> {
+                if (token != predictiveCommitToken) return;
+                predictiveExitAnimRunning = false;
+                if (predictivePendingItems != null) {
+                    List<FileItem> deferred = predictivePendingItems;
+                    boolean deferredReset = predictivePendingResetScroll;
+                    predictivePendingItems = null;
+                    predictivePendingResetScroll = false;
+                    applyDirectoryListingResult(deferred, deferredReset, token, true);
+                } else {
+                    revealExplorerAfterPredictiveCommit(token);
+                }
+            };
+            mainHandler.postDelayed(predictiveFailsafeRunnable, 420L);
+
+            handleInternalBack();
+            syncBackCallbackState();
+            return;
+        }
+
+        if (target == storageScreen && storageOpen) {
+            resetMainStageUnderlay(true);
+            closeStorageScreenFromPredictiveBack(fromLeft, () -> cleanupPredictiveCardView(storageScreen));
+            syncBackCallbackState();
+            return;
+        }
+
+        if (target != null && target == settingsCtrl.getSettingsScreen() && settingsCtrl.isSettingsOpen()) {
+            resetMainStageUnderlay(true);
+            settingsCtrl.closeSettingsFromPredictiveBack(fromLeft, () -> cleanupPredictiveCardView(target));
+            syncBackCallbackState();
+            return;
+        }
+
+        if (target == modalCard && modalOpen) {
+            modalCard.setLayerType(View.LAYER_TYPE_NONE, null);
+            closeModal();
+            syncBackCallbackState();
+            return;
+        }
+
         handleInternalBack();
         syncBackCallbackState();
     }
 
-    private void resetPredictiveBackTarget(boolean animate) {
-        View target = backAnimTarget;
-        backAnimTarget = null;
-        if (target == null) return;
-        target.animate().cancel();
-        if (animate) {
-            target.animate()
-                    .translationX(0f).translationY(0f).scaleX(1f).scaleY(1f)
-                    .setDuration(140L)
+    private void revealExplorerAfterPredictiveCommit(int token) {
+        if (token != predictiveCommitToken) return;
+        if (predictiveFailsafeRunnable != null) {
+            mainHandler.removeCallbacks(predictiveFailsafeRunnable);
+            predictiveFailsafeRunnable = null;
+        }
+        boolean hadPeek = predictiveHasPeek;
+        predictiveHasPeek = false;
+        predictiveAwaitingReveal = false;
+        cleanupPredictiveCardView(explorerListContainer);
+        if (hadPeek) {
+            hideBackPeekUnderlay();
+        } else {
+            explorerListContainer.setAlpha(0f);
+            explorerListContainer.animate()
+                    .alpha(1f)
+                    .setDuration(110L)
                     .setInterpolator(UiKit.EASE_OUT)
                     .start();
+        }
+    }
+
+    private void resetPredictiveBackTarget(boolean animate) {
+        View target = backAnimTarget;
+        View underlay = backRevealUnderlay;
+        backAnimTarget = null;
+        backRevealUnderlay = null;
+        if (target == null) return;
+
+        if (target == modalCard) {
+            target.animate().cancel();
+            modalOverlay.animate().cancel();
+            if (animate) {
+                modalOverlay.animate().alpha(1f).setDuration(160L).setInterpolator(UiKit.EASE_OUT).start();
+                target.animate()
+                        .translationY(0f).scaleX(1f).scaleY(1f)
+                        .setDuration(170L)
+                        .setInterpolator(UiKit.EASE_OUT)
+                        .withEndAction(() -> target.setLayerType(View.LAYER_TYPE_NONE, null))
+                        .start();
+            } else {
+                modalOverlay.setAlpha(1f);
+                target.setTranslationY(0f);
+                target.setScaleX(1f);
+                target.setScaleY(1f);
+                target.setLayerType(View.LAYER_TYPE_NONE, null);
+            }
+            return;
+        }
+
+        target.animate().cancel();
+        if (animate) {
+            if (underlay == backPeekIv) {
+                float dir = backSwipeFromLeft ? 1f : -1f;
+                backPeekIv.animate()
+                        .translationX(-dir * dp(26)).scaleX(0.965f).scaleY(0.965f)
+                        .setDuration(170L)
+                        .setInterpolator(UiKit.EASE_OUT)
+                        .start();
+                backPeekScrim.animate()
+                        .alpha(theme.dark ? 0.36f : 0.22f)
+                        .setDuration(170L)
+                        .start();
+            } else if (underlay == mainStage) {
+                resetMainStageUnderlay(true);
+            }
+            target.animate()
+                    .translationX(0f).translationY(0f).scaleX(1f).scaleY(1f)
+                    .setDuration(180L)
+                    .setInterpolator(UiKit.EASE_OUT)
+                    .withEndAction(() -> {
+                        cleanupPredictiveCardView(target);
+                        if (underlay == backPeekIv) hideBackPeekUnderlay();
+                    })
+                    .start();
         } else {
-            target.setTranslationX(0f);
-            target.setTranslationY(0f);
-            target.setScaleX(1f);
-            target.setScaleY(1f);
+            cleanupPredictiveCardView(target);
+            if (underlay == backPeekIv) {
+                hideBackPeekUnderlay();
+            } else if (underlay == mainStage) {
+                resetMainStageUnderlay(false);
+            }
         }
     }
 
@@ -2153,13 +2699,15 @@ public class MainActivity extends Activity {
             return new OnBackAnimationCallback() {
                 @Override
                 public void onBackStarted(BackEvent backEvent) {
-                    activity.onPredictiveBackStarted();
+                    boolean fromLeft = backEvent.getSwipeEdge() == BackEvent.EDGE_LEFT;
+                    activity.onPredictiveBackStarted(backEvent.getTouchY(), fromLeft);
                 }
 
                 @Override
                 public void onBackProgressed(BackEvent backEvent) {
                     boolean fromLeft = backEvent.getSwipeEdge() == BackEvent.EDGE_LEFT;
-                    activity.onPredictiveBackProgressed(backEvent.getProgress(), fromLeft);
+                    activity.onPredictiveBackProgressed(
+                            backEvent.getProgress(), backEvent.getTouchY(), fromLeft);
                 }
 
                 @Override
