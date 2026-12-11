@@ -725,8 +725,8 @@ final class SettingsController {
     }
 
     void openSettings() {
-        host.onSettingsOpened();
         settingsOpen = true;
+        host.onSettingsOpened();
         settingsScreen.animate().cancel();
         settingsScreen.animate().withEndAction(null);
         settingsScreen.scrollTo(0, 0);
@@ -743,6 +743,7 @@ final class SettingsController {
     void closeSettings() {
         if (!settingsOpen) return;
         settingsOpen = false;
+        host.onSyncBackgroundBlur();
         settingsScreen.animate()
                 .alpha(0f).translationX(dp(20))
                 .setDuration(170L)

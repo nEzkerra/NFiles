@@ -41,6 +41,10 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.TextView;
+import android.window.BackEvent;
+import android.window.OnBackAnimationCallback;
+import android.window.OnBackInvokedCallback;
+import android.window.OnBackInvokedDispatcher;
 
 import com.nfiles.app.FileModels.FileItem;
 import com.nfiles.app.FileModels.StorageReport;
@@ -51,7 +55,9 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -63,7 +69,20 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class MainActivity extends Activity {
 
     private static final int REQ_LEGACY_STORAGE = 1001;
+    private static final int MAX_SCROLL_ANCHORS = 64;
     static final String EXTRA_OPEN_FOLDER_PATH = "com.nfiles.app.OPEN_FOLDER";
+
+    private static final class ScrollAnchor {
+        final int index;
+        final int topPx;
+        final String viewMode;
+
+        ScrollAnchor(int index, int topPx, String viewMode) {
+            this.index = index;
+            this.topPx = topPx;
+            this.viewMode = viewMode;
+        }
+    }
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private AppStrings strings;
@@ -115,6 +134,23 @@ public class MainActivity extends Activity {
     private String pendingShortcutFolderPath = null;
     private Runnable clearHighlightRunnable;
 
+    // Bounded LRU Scroll Position Memory keyed by directory path
+    private final LinkedHashMap<String, ScrollAnchor> scrollAnchors =
+            new LinkedHashMap<String, ScrollAnchor>(32, 0.75f, true) {
+                private static final long serialVersionUID = 1L;
+
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, ScrollAnchor> eldest) {
+                    return size() > MAX_SCROLL_ANCHORS;
+                }
+            };
+    private boolean pendingRestoreScroll = false;
+
+    // Predictive Back state (API 33+ / 34+ isolated from API < 33 ART verification)
+    private Object backInvokedCallback;
+    private boolean backCallbackRegistered = false;
+    private View backAnimTarget;
+
     private boolean selectMode = false;
     private final Set<String> selectedPaths = new HashSet<>();
 
@@ -151,6 +187,7 @@ public class MainActivity extends Activity {
     // Selection Action Bar
     private LinearLayout selectionBar;
     private TextView selectionCountTv;
+    private TextView selectionToggleAllBtn;
     private TextView selectionCancelBtn;
     private LinearLayout selectionActionsRow;
 
@@ -198,6 +235,7 @@ public class MainActivity extends Activity {
         initControllers();
         buildUi();
         applyThemeToAllViews();
+        syncBackCallbackState();
         captureShortcutIntent(getIntent());
         updateCtrl.checkOnStartupSilent();
     }
@@ -314,9 +352,11 @@ public class MainActivity extends Activity {
                 quickPanels.closeQS();
                 clearSelection();
                 fabModalsCtrl.setFabVisible(false);
+                syncBackCallbackState();
             }
             @Override public void onSettingsClosed() {
                 if (!storageOpen && selectedPaths.isEmpty()) fabModalsCtrl.setFabVisible(true);
+                syncBackCallbackState();
             }
             @Override public void onHideKeyboard() { MainActivity.this.hideKeyboard(); }
             @Override public void onSyncBackgroundBlur() { MainActivity.this.syncBackgroundBlur(); }
@@ -394,6 +434,7 @@ public class MainActivity extends Activity {
                 AtomicBoolean cancelFlag = transferCtrl.beginCancellableOp();
                 repo.deleteItemsAsync(paths, cancelFlag, transferCtrl.getOperationListener());
             }
+            @Override public void onFabBubblesChanged() { syncBackCallbackState(); }
         });
     }
 
@@ -438,6 +479,7 @@ public class MainActivity extends Activity {
         activeCategory = null;
         clearSelection();
         currentPath = target;
+        pendingRestoreScroll = false;
         refreshListing(true);
     }
 
@@ -449,6 +491,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        unregisterBackCallback();
         super.onDestroy();
         if (quickPeekCtrl != null) quickPeekCtrl.onDestroy();
         if (pdfCtrl != null) pdfCtrl.shutdown();
@@ -660,12 +703,22 @@ public class MainActivity extends Activity {
         searchInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
         searchInput.setPadding(0, 0, 0, 0);
         searchInput.addTextChangedListener(new TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+                if (!suppressSearchEvent && (s == null || s.toString().trim().isEmpty()) && after > 0) {
+                    saveCurrentScrollPosition();
+                }
+            }
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
-            @Override public void afterTextChanged(Editable s) {
+            @Override
+            public void afterTextChanged(Editable s) {
                 if (suppressSearchEvent) return;
                 String q = s != null ? s.toString().trim() : "";
                 clearSearchBtn.setVisibility(q.isEmpty() ? View.GONE : View.VISIBLE);
+                syncBackCallbackState();
+                if (q.isEmpty() && activeCategory == null) {
+                    pendingRestoreScroll = scrollAnchors.containsKey(currentPath);
+                }
                 if (pendingSearchRunnable != null) mainHandler.removeCallbacks(pendingSearchRunnable);
                 pendingSearchRunnable = () -> refreshListing(false);
                 mainHandler.postDelayed(pendingSearchRunnable, 200);
@@ -807,6 +860,17 @@ public class MainActivity extends Activity {
         selectionCountTv.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
         selectionCountTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
         hdr.addView(selectionCountTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        selectionToggleAllBtn = new TextView(this);
+        selectionToggleAllBtn.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        selectionToggleAllBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        selectionToggleAllBtn.setSingleLine(true);
+        selectionToggleAllBtn.setPadding(dp(11), dp(5), dp(11), dp(5));
+        selectionToggleAllBtn.setOnClickListener(v -> toggleSelectAll());
+        LinearLayout.LayoutParams allLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        allLp.rightMargin = dp(6);
+        hdr.addView(selectionToggleAllBtn, allLp);
 
         selectionCancelBtn = new TextView(this);
         selectionCancelBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
@@ -1055,6 +1119,7 @@ public class MainActivity extends Activity {
 
         selectionBar.setBackground(ThemePalette.rounded(theme.invBg, dp(26), 0, 0));
         selectionCountTv.setTextColor(theme.invText);
+        syncSelectionAllButton();
         selectionCancelBtn.setText(strings.get("cancel"));
         selectionCancelBtn.setTextColor(theme.invText);
         selectionCancelBtn.setAlpha(0.82f);
@@ -1116,6 +1181,7 @@ public class MainActivity extends Activity {
             storageScreen.setRenderEffect(storageOpen ? fx : null);
             settingsCtrl.setRenderEffect(fx);
         }
+        syncBackCallbackState();
     }
 
     // ============================================================
@@ -1161,6 +1227,27 @@ public class MainActivity extends Activity {
         if (hasPerm) {
             loadVolumesAndRefresh(true);
         }
+        syncBackCallbackState();
+    }
+
+    // ============================================================
+    // SCROLL POSITION MEMORY (120 HZ BOUNDED LRU)
+    // ============================================================
+    private void saveCurrentScrollPosition() {
+        if (explorerList == null || !getSearchQuery().isEmpty() || activeCategory != null
+                || currentPath == null || currentPath.isEmpty()) {
+            return;
+        }
+        int pos = explorerList.getFirstVisiblePosition();
+        View first = explorerList.getChildAt(0);
+        int top = (first != null) ? (first.getTop() - explorerList.getPaddingTop()) : 0;
+        scrollAnchors.put(currentPath, new ScrollAnchor(pos, top, viewMode));
+    }
+
+    private static boolean isAncestorPath(String candidateAncestor, String path) {
+        if (candidateAncestor == null || path == null || candidateAncestor.equals(path)) return false;
+        String prefix = candidateAncestor.endsWith("/") ? candidateAncestor : candidateAncestor + "/";
+        return path.startsWith(prefix);
     }
 
     // ============================================================
@@ -1201,6 +1288,7 @@ public class MainActivity extends Activity {
         int seq = repo.nextQuerySeq();
 
         if (!q.isEmpty()) {
+            pendingRestoreScroll = false;
             listingLoading = true;
             listingLoadingLabel = strings.get("loading_search");
             renderExplorer(false);
@@ -1214,6 +1302,7 @@ public class MainActivity extends Activity {
         }
 
         if (activeCategory != null) {
+            pendingRestoreScroll = false;
             listingLoading = true;
             listingLoadingLabel = strings.get("loading_category");
             renderExplorer(false);
@@ -1234,9 +1323,21 @@ public class MainActivity extends Activity {
             if (pendingRevealPath != null) {
                 int pos = explorerAdapter.findRowPositionForPath(pendingRevealPath);
                 pendingRevealPath = null;
+                pendingRestoreScroll = false;
                 if (pos >= 0) {
                     explorerList.post(() -> explorerList.setSelectionFromTop(pos, dp(104)));
                 } else if (resetScroll) {
+                    explorerList.setSelection(0);
+                }
+            } else if (pendingRestoreScroll) {
+                pendingRestoreScroll = false;
+                ScrollAnchor anchor = scrollAnchors.get(currentPath);
+                int count = explorerAdapter.getCount();
+                if (anchor != null && viewMode.equals(anchor.viewMode) && count > 0) {
+                    int clampedIndex = Math.max(0, Math.min(anchor.index, count - 1));
+                    int topPx = anchor.topPx;
+                    explorerList.post(() -> explorerList.setSelectionFromTop(clampedIndex, topPx));
+                } else {
                     explorerList.setSelection(0);
                 }
             } else if (resetScroll) {
@@ -1262,12 +1363,14 @@ public class MainActivity extends Activity {
 
     private void clearSearch() {
         resetSearchBox();
-        refreshListing(true);
+        pendingRestoreScroll = (activeCategory == null && scrollAnchors.containsKey(currentPath));
+        refreshListing(!pendingRestoreScroll);
     }
 
     private void switchVolume(String id) {
         for (VolumeInfo v : volumes) {
             if (v.id.equals(id)) {
+                saveCurrentScrollPosition();
                 resetSearchBox();
                 activeVolume = v;
                 currentPath = v.rootPath;
@@ -1275,20 +1378,25 @@ public class MainActivity extends Activity {
                 selectMode = false;
                 selectedPaths.clear();
                 clearHighlight();
-                refreshListing(true);
+                pendingRestoreScroll = scrollAnchors.containsKey(currentPath);
+                refreshListing(!pendingRestoreScroll);
                 return;
             }
         }
     }
 
     private void openFolderPath(String path) {
+        saveCurrentScrollPosition();
+        boolean returningToAncestor = (isAncestorPath(path, currentPath) || path.equals(currentPath))
+                && scrollAnchors.containsKey(path);
         resetSearchBox();
         activeCategory = null;
         currentPath = path;
         selectMode = false;
         selectedPaths.clear();
         clearHighlight();
-        refreshListing(true);
+        pendingRestoreScroll = returningToAncestor;
+        refreshListing(!returningToAncestor);
     }
 
     private void goToItemLocation(String parentPath, String targetPath) {
@@ -1310,6 +1418,7 @@ public class MainActivity extends Activity {
         selectMode = false;
         selectedPaths.clear();
         currentPath = parentPath;
+        pendingRestoreScroll = false;
         pendingRevealPath = targetPath;
         highlightPath = targetPath;
         if (clearHighlightRunnable != null) mainHandler.removeCallbacks(clearHighlightRunnable);
@@ -1328,12 +1437,14 @@ public class MainActivity extends Activity {
     }
 
     private void filterCategory(String catId) {
+        saveCurrentScrollPosition();
         resetSearchBox();
         activeCategory = catId.equals(activeCategory) ? null : catId;
         selectMode = false;
         selectedPaths.clear();
         clearHighlight();
-        refreshListing(true);
+        pendingRestoreScroll = (activeCategory == null && scrollAnchors.containsKey(currentPath));
+        refreshListing(!pendingRestoreScroll);
     }
 
     private void goUp() {
@@ -1343,17 +1454,20 @@ public class MainActivity extends Activity {
         }
         if (activeCategory != null) {
             activeCategory = null;
-            refreshListing(true);
+            pendingRestoreScroll = scrollAnchors.containsKey(currentPath);
+            refreshListing(!pendingRestoreScroll);
             return;
         }
         if (activeVolume == null || currentPath.equals(activeVolume.rootPath)) return;
+        scrollAnchors.remove(currentPath);
         int slash = currentPath.lastIndexOf('/');
         String parent = slash > 0 ? currentPath.substring(0, slash) : activeVolume.rootPath;
         currentPath = parent.startsWith(activeVolume.rootPath) ? parent : activeVolume.rootPath;
         selectMode = false;
         selectedPaths.clear();
         clearHighlight();
-        refreshListing(true);
+        pendingRestoreScroll = true;
+        refreshListing(false);
     }
 
     private void renderExplorer(boolean triggerBubbleAnim) {
@@ -1387,6 +1501,7 @@ public class MainActivity extends Activity {
         };
         Collections.sort(sorted, cmp);
         lastSortedItems = new ArrayList<>(sorted);
+        syncSelectionAllButton();
 
         String currName;
         if (currentPath.equals(activeVolume.rootPath)) {
@@ -1419,6 +1534,7 @@ public class MainActivity extends Activity {
                 selectedPaths,
                 favoritePaths
         );
+        syncBackCallbackState();
     }
 
     private void openGalleryForImage(String path, Bitmap initialBitmap) {
@@ -1513,6 +1629,7 @@ public class MainActivity extends Activity {
             backBtn.setScaleY(0.75f);
             backBtn.animate().scaleX(1f).scaleY(1f).setDuration(200).setInterpolator(UiKit.QS_SPRING).start();
         }
+        syncBackCallbackState();
     }
 
     private void updateSelectionBarVisibility(boolean visible) {
@@ -1567,6 +1684,48 @@ public class MainActivity extends Activity {
         renderExplorer(false);
     }
 
+    private boolean isAllItemsSelected() {
+        if (lastSortedItems.isEmpty() || selectedPaths.size() < lastSortedItems.size()) return false;
+        for (FileItem item : lastSortedItems) {
+            if (!selectedPaths.contains(item.path)) return false;
+        }
+        return true;
+    }
+
+    private void toggleSelectAll() {
+        if (lastSortedItems.isEmpty()) return;
+        if (isAllItemsSelected()) {
+            clearSelection();
+            return;
+        }
+        selectMode = true;
+        for (FileItem item : lastSortedItems) {
+            selectedPaths.add(item.path);
+        }
+        renderExplorer(false);
+    }
+
+    private void syncSelectionAllButton() {
+        if (selectionToggleAllBtn == null) return;
+        if (lastSortedItems.isEmpty()) {
+            selectionToggleAllBtn.setVisibility(View.GONE);
+            return;
+        }
+        selectionToggleAllBtn.setVisibility(View.VISIBLE);
+        boolean allSelected = isAllItemsSelected();
+        selectionToggleAllBtn.setText(strings.get(allSelected ? "select_none" : "select_all"));
+        if (allSelected) {
+            selectionToggleAllBtn.setTextColor(theme.accentOn);
+            selectionToggleAllBtn.setBackground(ThemePalette.rippleMask(
+                    ThemePalette.rounded(theme.accent, dp(99), 0, 0), theme.ripple, dp(99)));
+        } else {
+            selectionToggleAllBtn.setTextColor(theme.invText);
+            int subtleFill = theme.dark ? 0x16000000 : 0x22FFFFFF;
+            selectionToggleAllBtn.setBackground(ThemePalette.rippleMask(
+                    ThemePalette.rounded(subtleFill, dp(99), 0, 0), theme.ripple, dp(99)));
+        }
+    }
+
     private void clearSelection() {
         selectMode = false;
         selectedPaths.clear();
@@ -1618,11 +1777,13 @@ public class MainActivity extends Activity {
                 .setInterpolator(UiKit.EASE_OUT)
                 .start();
         triggerStorageScan();
+        syncBackCallbackState();
     }
 
     private void closeStorageScreen() {
         if (!storageOpen) return;
         storageOpen = false;
+        syncBackCallbackState();
         storageScreen.animate()
                 .alpha(0f).translationY(dp(18))
                 .setDuration(170)
@@ -1827,29 +1988,199 @@ public class MainActivity extends Activity {
     }
 
     // ============================================================
-    // BACK NAVIGATION
+    // BACK NAVIGATION & PREDICTIVE BACK (API 33+ / 34+)
     // ============================================================
+    private boolean shouldInterceptBack() {
+        if (textEditorCtrl != null && textEditorCtrl.isOpen()) return true;
+        if (pdfCtrl != null && pdfCtrl.isOpen()) return true;
+        if (galleryCtrl != null && galleryCtrl.isOpen()) return true;
+        if (transferCtrl != null && (transferCtrl.isConflictOpen() || transferCtrl.isProgressOpen())) return true;
+        if (settingsCtrl != null && settingsCtrl.isLangPopupOpen()) return true;
+        if (modalOpen) return true;
+        if (quickPanels != null && (quickPanels.isQsOpen() || quickPanels.isFavOpen())) return true;
+        if (settingsCtrl != null && settingsCtrl.isSettingsOpen()) return true;
+        if (storageOpen) return true;
+        if (fabModalsCtrl != null && fabModalsCtrl.isFabBubblesOpen()) return true;
+        if (selectMode || !selectedPaths.isEmpty()) return true;
+        if (searchInput != null && !getSearchQuery().isEmpty()) return true;
+        if (activeCategory != null) return true;
+        if (activeVolume != null && !currentPath.equals(activeVolume.rootPath)) return true;
+        return isClipboardActive();
+    }
+
+    private boolean handleInternalBack() {
+        if (textEditorCtrl.isOpen()) { textEditorCtrl.onBackPressed(); return true; }
+        if (pdfCtrl.isOpen()) { pdfCtrl.close(); return true; }
+        if (galleryCtrl.isOpen()) { galleryCtrl.close(); return true; }
+        if (transferCtrl.isConflictOpen()) { transferCtrl.cancelPendingConflict(); return true; }
+        if (transferCtrl.isProgressOpen()) { return true; }
+        if (settingsCtrl.isLangPopupOpen()) { settingsCtrl.closeLanguagePopup(); return true; }
+        if (modalOpen) { closeModal(); return true; }
+        if (quickPanels.isQsOpen()) { quickPanels.closeQS(); return true; }
+        if (quickPanels.isFavOpen()) { quickPanels.closeFavorites(); return true; }
+        if (settingsCtrl.isSettingsOpen()) { settingsCtrl.closeSettings(); return true; }
+        if (storageOpen) { closeStorageScreen(); return true; }
+        if (fabModalsCtrl.isFabBubblesOpen()) { fabModalsCtrl.closeFabBubbles(true); return true; }
+        if (selectMode || !selectedPaths.isEmpty()) { clearSelection(); return true; }
+        if (!getSearchQuery().isEmpty()) { clearSearch(); return true; }
+        if (activeCategory != null) {
+            activeCategory = null;
+            pendingRestoreScroll = scrollAnchors.containsKey(currentPath);
+            refreshListing(!pendingRestoreScroll);
+            return true;
+        }
+        if (activeVolume != null && !currentPath.equals(activeVolume.rootPath)) { goUp(); return true; }
+        if (isClipboardActive()) { cancelClipboard(); return true; }
+        return false;
+    }
+
+    private void syncBackCallbackState() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return;
+        boolean needIntercept = shouldInterceptBack();
+        if (needIntercept && !backCallbackRegistered) {
+            if (backInvokedCallback == null) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    backInvokedCallback = PredictiveBackApi34.create(this);
+                } else {
+                    backInvokedCallback = PredictiveBackApi33.create(this);
+                }
+            }
+            PredictiveBackApi33.register(this, backInvokedCallback);
+            backCallbackRegistered = true;
+        } else if (!needIntercept && backCallbackRegistered) {
+            resetPredictiveBackTarget(false);
+            PredictiveBackApi33.unregister(this, backInvokedCallback);
+            backCallbackRegistered = false;
+        }
+    }
+
+    private void unregisterBackCallback() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return;
+        resetPredictiveBackTarget(false);
+        if (backCallbackRegistered && backInvokedCallback != null) {
+            PredictiveBackApi33.unregister(this, backInvokedCallback);
+            backCallbackRegistered = false;
+        }
+    }
+
+    private View resolvePredictiveBackTarget() {
+        if (textEditorCtrl.isOpen() || pdfCtrl.isOpen() || galleryCtrl.isOpen()
+                || transferCtrl.isConflictOpen() || transferCtrl.isProgressOpen()
+                || settingsCtrl.isLangPopupOpen()) {
+            return null;
+        }
+        if (modalOpen) return modalCard;
+        if (quickPanels.isQsOpen() || quickPanels.isFavOpen() || settingsCtrl.isSettingsOpen()) {
+            return null;
+        }
+        if (storageOpen) return storageScreen;
+        if (fabModalsCtrl.isFabBubblesOpen() || selectMode || !selectedPaths.isEmpty()) {
+            return null;
+        }
+        if (!getSearchQuery().isEmpty() || activeCategory != null
+                || (activeVolume != null && !currentPath.equals(activeVolume.rootPath))) {
+            return explorerList;
+        }
+        return null;
+    }
+
+    private void onPredictiveBackStarted() {
+        resetPredictiveBackTarget(false);
+        backAnimTarget = resolvePredictiveBackTarget();
+    }
+
+    private void onPredictiveBackProgressed(float progress, boolean fromLeftEdge) {
+        if (backAnimTarget == null) return;
+        float clamped = Math.max(0f, Math.min(1f, progress));
+        if (backAnimTarget == modalCard) {
+            backAnimTarget.setTranslationY(clamped * dp(26));
+        } else {
+            float dir = fromLeftEdge ? 1f : -1f;
+            backAnimTarget.setTranslationX(dir * clamped * dp(18));
+            float scale = 1f - (clamped * 0.02f);
+            backAnimTarget.setScaleX(scale);
+            backAnimTarget.setScaleY(scale);
+        }
+    }
+
+    private void onPredictiveBackCancelled() {
+        resetPredictiveBackTarget(true);
+    }
+
+    private void onPredictiveBackInvoked() {
+        resetPredictiveBackTarget(false);
+        handleInternalBack();
+        syncBackCallbackState();
+    }
+
+    private void resetPredictiveBackTarget(boolean animate) {
+        View target = backAnimTarget;
+        backAnimTarget = null;
+        if (target == null) return;
+        target.animate().cancel();
+        if (animate) {
+            target.animate()
+                    .translationX(0f).translationY(0f).scaleX(1f).scaleY(1f)
+                    .setDuration(140L)
+                    .setInterpolator(UiKit.EASE_OUT)
+                    .start();
+        } else {
+            target.setTranslationX(0f);
+            target.setTranslationY(0f);
+            target.setScaleX(1f);
+            target.setScaleY(1f);
+        }
+    }
+
+    private static final class PredictiveBackApi33 {
+        static Object create(MainActivity activity) {
+            return (OnBackInvokedCallback) activity::onPredictiveBackInvoked;
+        }
+
+        static void register(Activity activity, Object callback) {
+            activity.getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    OnBackInvokedDispatcher.PRIORITY_DEFAULT, (OnBackInvokedCallback) callback);
+        }
+
+        static void unregister(Activity activity, Object callback) {
+            activity.getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(
+                    (OnBackInvokedCallback) callback);
+        }
+    }
+
+    private static final class PredictiveBackApi34 {
+        static Object create(MainActivity activity) {
+            return new OnBackAnimationCallback() {
+                @Override
+                public void onBackStarted(BackEvent backEvent) {
+                    activity.onPredictiveBackStarted();
+                }
+
+                @Override
+                public void onBackProgressed(BackEvent backEvent) {
+                    boolean fromLeft = backEvent.getSwipeEdge() == BackEvent.EDGE_LEFT;
+                    activity.onPredictiveBackProgressed(backEvent.getProgress(), fromLeft);
+                }
+
+                @Override
+                public void onBackCancelled() {
+                    activity.onPredictiveBackCancelled();
+                }
+
+                @Override
+                public void onBackInvoked() {
+                    activity.onPredictiveBackInvoked();
+                }
+            };
+        }
+    }
+
     @Override
     @SuppressWarnings("deprecation")
     public void onBackPressed() {
-        if (textEditorCtrl.isOpen()) { textEditorCtrl.onBackPressed(); return; }
-        if (pdfCtrl.isOpen()) { pdfCtrl.close(); return; }
-        if (galleryCtrl.isOpen()) { galleryCtrl.close(); return; }
-        if (transferCtrl.isConflictOpen()) { transferCtrl.cancelPendingConflict(); return; }
-        if (transferCtrl.isProgressOpen()) { return; }
-        if (settingsCtrl.isLangPopupOpen()) { settingsCtrl.closeLanguagePopup(); return; }
-        if (modalOpen) { closeModal(); return; }
-        if (quickPanels.isQsOpen()) { quickPanels.closeQS(); return; }
-        if (quickPanels.isFavOpen()) { quickPanels.closeFavorites(); return; }
-        if (settingsCtrl.isSettingsOpen()) { settingsCtrl.closeSettings(); return; }
-        if (storageOpen) { closeStorageScreen(); return; }
-        if (fabModalsCtrl.isFabBubblesOpen()) { fabModalsCtrl.closeFabBubbles(true); return; }
-        if (selectMode || !selectedPaths.isEmpty()) { clearSelection(); return; }
-        if (!getSearchQuery().isEmpty()) { clearSearch(); return; }
-        if (activeCategory != null) { activeCategory = null; refreshListing(true); return; }
-        if (activeVolume != null && !currentPath.equals(activeVolume.rootPath)) { goUp(); return; }
-        if (isClipboardActive()) { cancelClipboard(); return; }
-        super.onBackPressed();
+        if (!handleInternalBack()) {
+            super.onBackPressed();
+        }
     }
 
     // ============================================================

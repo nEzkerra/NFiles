@@ -412,6 +412,8 @@ public final class AppStrings {
         s.put("editor_unsaved_title", "¿Cambios sin guardar?");
         s.put("editor_unsaved_desc", "Tienes modificaciones pendientes en este archivo.");
         s.put("editor_discard", "Descartar");
+        s.put("select_all", "Todo");
+        s.put("select_none", "Ninguno");
         TABLES.put("es", s);
     }
 
@@ -674,6 +676,8 @@ public final class AppStrings {
         s.put("editor_unsaved_title", "Unsaved changes?");
         s.put("editor_unsaved_desc", "You have unsaved edits in this file.");
         s.put("editor_discard", "Discard");
+        s.put("select_all", "All");
+        s.put("select_none", "None");
         TABLES.put("en", s);
     }
 
@@ -936,6 +940,8 @@ public final class AppStrings {
         s.put("editor_unsaved_title", "Alterações por guardar?");
         s.put("editor_unsaved_desc", "Existem alterações pendentes neste ficheiro.");
         s.put("editor_discard", "Descartar");
+        s.put("select_all", "Tudo");
+        s.put("select_none", "Nenhum");
         TABLES.put("pt", s);
     }
 
@@ -1198,6 +1204,8 @@ public final class AppStrings {
         s.put("editor_unsaved_title", "Modifications non enregistrées ?");
         s.put("editor_unsaved_desc", "Ce fichier contient des modifications non enregistrées.");
         s.put("editor_discard", "Ignorer");
+        s.put("select_all", "Tout");
+        s.put("select_none", "Aucun");
         TABLES.put("fr", s);
     }
 
@@ -1460,6 +1468,8 @@ public final class AppStrings {
         s.put("editor_unsaved_title", "Ungespeicherte Änderungen?");
         s.put("editor_unsaved_desc", "Es gibt ungespeicherte Änderungen in dieser Datei.");
         s.put("editor_discard", "Verwerfen");
+        s.put("select_all", "Alle");
+        s.put("select_none", "Keine");
         TABLES.put("de", s);
     }
 
@@ -1722,6 +1732,8 @@ public final class AppStrings {
         s.put("editor_unsaved_title", "Незбережені зміни?");
         s.put("editor_unsaved_desc", "У цьому файлі є незбережені зміни.");
         s.put("editor_discard", "Відхилити");
+        s.put("select_all", "Усе");
+        s.put("select_none", "Жодного");
         TABLES.put("uk", s);
     }
 
@@ -1984,6 +1996,8 @@ public final class AppStrings {
         s.put("editor_unsaved_title", "有未保存的更改？");
         s.put("editor_unsaved_desc", "此文件包含尚未保存的修改。");
         s.put("editor_discard", "放弃");
+        s.put("select_all", "全选");
+        s.put("select_none", "全不选");
         TABLES.put("zh", s);
     }
 
@@ -2246,6 +2260,8 @@ public final class AppStrings {
         s.put("editor_unsaved_title", "未保存の変更があります");
         s.put("editor_unsaved_desc", "保存されていない編集内容があります。");
         s.put("editor_discard", "破棄");
+        s.put("select_all", "すべて");
+        s.put("select_none", "解除");
         TABLES.put("ja", s);
     }
 
@@ -2508,6 +2524,8 @@ public final class AppStrings {
         s.put("editor_unsaved_title", "저장하지 않은 변경 사항");
         s.put("editor_unsaved_desc", "이 파일에 저장되지 않은 수정 사항이 있습니다.");
         s.put("editor_discard", "버리기");
+        s.put("select_all", "전체");
+        s.put("select_none", "해제");
         TABLES.put("ko", s);
     }
 }

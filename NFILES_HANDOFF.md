@@ -1,6 +1,6 @@
 # NFiles (`com.nfiles.app`) — Project Handoff & Architecture Guide
 
-> **Current Version:** `v0.7.1` (`versionCode 14`) — 100% Native Android (Pure Java, Android SDK 35, 120 Hz, zero WebView, zero external dependencies).
+> **Current Version:** `v0.8.0` (`versionCode 15`) — 100% Native Android (Pure Java, Android SDK 35, 120 Hz, zero WebView, zero external dependencies).
 > **Visible App Name:** `NFiles` (`android:label="NFiles"`)
 > **Android Package ID:** `com.nfiles.app`
 > **Primary Repository (GitHub):** `nEzkerra/NFiles` (public)
@@ -29,8 +29,8 @@
   - Always run strict lint verification: `javac -Xlint:all,-options,-deprecation -Werror` (must have 0 errors and 0 warnings).
 - **Mandatory Versioning & GitHub Release Policy:**
   - **Every code modification MUST bump the app version** (`android:versionCode` +1 and semantic `android:versionName`):
-    - **Minor modifications** (bug fixes, refactors, code cleanup, small adjustments): increment the patch number (e.g., `0.7.1` → `0.7.2`).
-    - **Major modifications** (significant new features or architectural changes): increment the minor/major number (e.g., `0.7.1` → `0.8.0`).
+    - **Minor modifications** (bug fixes, refactors, code cleanup, small adjustments): increment the patch number (e.g., `0.8.0` → `0.8.1`).
+    - **Major modifications** (significant new features or architectural changes): increment the minor/major number (e.g., `0.8.0` → `0.9.0`).
     - Keep all version references synchronized before building: `AndroidManifest.xml` (`versionCode` & `versionName`), `UpdateController.CURRENT_VERSION`, `CHANGELOG.md`, and `NFILES_HANDOFF.md` (`build.sh` reads `versionName` automatically from `AndroidManifest.xml` and honors `ANDROID_SDK_ROOT`/`ANDROID_HOME`).
   - **GitHub (`nEzkerra/NFiles`) + GitHub Releases + GitHub Actions is the primary release flow:**
     - Commit source changes cleanly to GitHub (never commit `build/`, `*.keystore`, `*.jks`, `.signing.env`, or `*.apk`).
@@ -39,17 +39,18 @@
 
 ---
 
-## 2. Implemented Feature Set (Up to `v0.7.1`)
+## 2. Implemented Feature Set (Up to `v0.8.0`)
 
 1. **Main File Explorer (`MainActivity.java`, `ExplorerAdapter.java`, `FileRepository.java`):**
    - Multi-volume switcher pills (`INT`, `SD`, `USB` / OTG) with live storage usage.
    - **Hero Storage Widget:** 30-dot matrix bar (`DotMatrixBarView`) + circular accent button with perfectly centered `USADO / XX% / ANALIZAR ›` text (opens Storage Breakdown).
    - **Category Filter Pills:** Images, Videos, ZIP/RAR, Docs.
-   - **Navigable Subfolder Breadcrumbs:** Horizontal scrollable pill path (`INT › DCIM › Camera`) with tap-to-jump and auto-scroll to deepest folder.
+   - **Navigable Subfolder Breadcrumbs & Scroll Position Memory:** Horizontal scrollable pill path (`INT › DCIM › Camera`) backed by a 64-entry bounded LRU `ScrollAnchor(index, topPx, viewMode)` cache that remembers exact scroll offsets across folder navigation, ancestor breadcrumb taps, volume switches, and search/category exits while keeping `pendingRevealPath` at absolute priority.
+   - **Native Predictive Back Gesture (API 33+ / 34+):** `android:enableOnBackInvokedCallback="true"` with isolated `OnBackInvokedCallback` / `OnBackAnimationCallback` dynamically synchronized via `syncBackCallbackState()`, allowing native Android Back-to-Home animation at root when idle.
    - **Async Real Thumbnails (`ThumbnailLoader.java`):** `LruCache`-backed async image & video thumbnail decoding with EXIF orientation support and circular `▶` badge on videos, rendered in both List and 2-Column Grid views.
    - **Minimal 3-Dot Quick Peek Icon:** All file/folder rows and grid cards use crisp 3 vertical dots (`NFilesIcons.THREE_DOTS`) while Quick Settings keeps `NFilesIcons.EYE` for Hidden Files.
    - **Real-Time Search:** Debounced (200 ms) search across the active volume showing relative folder paths.
-   - **Long-Press Multi-Selection ONLY:** No always-visible checkboxes; long-pressing an item reveals animated selection bubbles and the floating bottom action bar (`Copiar`, `Mover`, `ZIP`, `Enviar`, `Borrar`).
+   - **Long-Press Multi-Selection + `Todo` / `Ninguno` Pill:** No always-visible checkboxes; long-pressing an item reveals animated selection bubbles and the floating bottom action bar with a compact **`Todo` / `Ninguno`** pill in the header (highlighted in `theme.accent` when all visible items are selected) alongside **Cancelar** and the 5 actions (`Copiar`, `Mover`, `ZIP`, `Enviar`, `Borrar`).
 2. **Floating `+` Speed-Dial Bubbles (Zero Blur) & Quick Creation:**
    - Tapping `+` rotates it 45° into `×` and springs 3 staggered pill bubbles upward without blurring or dimming the file list; long-pressing `+` opens *Nueva carpeta* directly.
    - **Nested Folders:** Supports `/` paths (e.g. `Proyecto/2026/Assets`) with a live hierarchy preview pill and single-step `mkdirs()`.
@@ -77,7 +78,7 @@
    - Interactive Canvas pie chart shaded with 6 tonal variants of the active accent color + full largest-to-smallest file list with Quick Peek & `Ir a ubicación`.
 8. **Full Offline Multilingual Engine (`AppStrings.java`) & Language Pop-up:**
    - **`Sistema` (`AUTO`)** auto-detection via `LocaleList.getDefault()` (fallback `en`) + live `onConfigurationChanged` (`locale|layoutDirection`) handling.
-   - **9 complete languages (265 symmetric keys each):** `es`, `en`, `pt`, `fr`, `de`, `uk`, `zh`, `ja`, `ko`.
+   - **9 complete languages (267 symmetric keys each):** `es`, `en`, `pt`, `fr`, `de`, `uk`, `zh`, `ja`, `ko`.
    - Automatic Serif fallback on non-Latin scripts (`uk`, `zh`, `ja`, `ko`) with `DotMatrix ⊘` lock.
 9. **Native GitHub Releases Auto-Updater (`UpdateController.java`):**
    - Silent background check on startup (6 h cache) showing ONLY guided accent + white-arrow badges on Quick Settings button and above the `Ajustes` button (zero startup toast).
@@ -94,9 +95,9 @@
 │   └── workflows/
 │       └── release.yml          # Automated APK build, lint/perm/v3 gates & Release upload
 ├── .gitignore                   # Excludes build/, *.keystore, *.jks, .signing.env, *.apk
-├── AndroidManifest.xml          # package="com.nfiles.app", label="NFiles", v0.7.1 (code 14), singleTop
+├── AndroidManifest.xml          # package="com.nfiles.app", label="NFiles", v0.8.0 (code 15), singleTop, predictive back
 ├── build.sh                     # Offline SDK 35 build & v3 signing script (env/.signing.env + debug fallback)
-├── CHANGELOG.md                 # Full release history (v0.4.0 – v0.7.1)
+├── CHANGELOG.md                 # Full release history (v0.4.0 – v0.8.0)
 ├── NFILES_HANDOFF.md            # This handoff document
 ├── README.md                    # GitHub project overview & build instructions
 ├── res/
@@ -104,7 +105,7 @@
 │   ├── mipmap-anydpi-v26/       # Adaptive launcher icons
 │   └── values/styles.xml        # Theme.NFiles (DeviceDefault.NoActionBar)
 └── src/com/nfiles/app/
-    ├── MainActivity.java              # Slim Activity coordinator: lifecycle, insets, navigation, selection & clipboard state
+    ├── MainActivity.java              # Activity coordinator: lifecycle, insets, navigation, scroll memory, predictive back, selection & clipboard
     ├── UiKit.java                     # Shared native UI builders, title binding, update badges, volume lookup & animators
     ├── UpdateController.java          # GitHub Releases auto-updater, Quick-Peek update modal, APK download & installer launch
     ├── QuickPeekController.java       # Quick Peek Pro modal (image, PDF, audio FFT player, text snippet, SHA-256/MD5 & shortcuts)
@@ -118,7 +119,7 @@
     ├── SettingsController.java        # Extended Settings sub-screen (theme, font, accent, bg, updates) & Language Picker pop-up
     ├── QuickPanelsController.java     # Quick Settings (right) & Favorites (left) top-bar bubble overlays
     ├── FabAndModalsController.java    # Floating "+" / "Pegar" FAB, 3 speed-dial bubbles, clipboard paste & file modals
-    ├── AppStrings.java                # 9-language + System offline i18n engine (265 symmetric keys)
+    ├── AppStrings.java                # 9-language + System offline i18n engine (267 symmetric keys)
     ├── ThemePalette.java              # Light/Dark/AMOLED/DotGrid tokens, 5 WCAG AA accents, Prefs ("nfiles_prefs")
     ├── ExplorerAdapter.java           # 120 Hz ViewHolder ListView adapter (Header, Hero, Cats, Crumbs, List/Grid)
     ├── StorageAdapter.java            # 120 Hz Storage Breakdown adapter (Pie + sorted file list)
@@ -147,6 +148,5 @@
 
 ## 5. Recommended Next Roadmap Ideas
 
-- Batch rename + "Select All" button in selection bar.
+- Batch rename (pattern/counter/replace) from the selection bar.
 - Storage large-folders breakdown & duplicate-file finder.
-- Scroll position memory when navigating back up folders.

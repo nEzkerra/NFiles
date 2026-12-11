@@ -54,6 +54,7 @@ final class FabAndModalsController {
         boolean isStorageOpen();
         void triggerStorageScan();
         void onDeleteConfirmed(List<String> paths);
+        void onFabBubblesChanged();
     }
 
     private static final class FabBubble {
@@ -297,6 +298,7 @@ final class FabAndModalsController {
     private void openFabBubbles() {
         if (fabBubblesOpen || host.isClipboardActive() || host.isSelectMode()) return;
         fabBubblesOpen = true;
+        host.onFabBubblesChanged();
         syncFabBubblesClipboardBadge();
 
         fabBubbleBackdrop.setVisibility(View.VISIBLE);
@@ -323,6 +325,7 @@ final class FabAndModalsController {
     void closeFabBubbles(boolean animate) {
         if (!fabBubblesOpen) return;
         fabBubblesOpen = false;
+        host.onFabBubblesChanged();
         fabBubbleBackdrop.setVisibility(View.GONE);
         if (!animate) {
             fabIconIv.animate().cancel();

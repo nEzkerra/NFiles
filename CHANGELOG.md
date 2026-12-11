@@ -1,5 +1,26 @@
 # Changelog — NFiles (`com.nfiles.app`)
 
+## [v0.8.0] (`versionCode 15`) — 2026-12-11
+
+### Nuevas características — Selección rápida, Atrás predictivo y Memoria de scroll
+- **Botón «Seleccionar todo» (`Todo` / `Ninguno`) en la barra de selección (`MainActivity`, `AppStrings`):**
+  - Añadida píldora compacta **`Todo` / `Ninguno`** en la cabecera de `selectionBar` junto a **Cancelar** (manteniendo las 5 acciones limpias en `selectionActionsRow`).
+  - Marca todos los elementos visibles ordenados (`lastSortedItems`) con un toque; cuando todos están seleccionados, la píldora se resalta con el color de énfasis activo (`theme.accent`) y al pulsarla limpia la selección (`clearSelection()`).
+  - Añadidas las claves simétricas `select_all` y `select_none` en los **9 idiomas** de `AppStrings.java` (**267 claves verificadas**).
+- **Gesto atrás predictivo nativo (`AndroidManifest.xml`, `MainActivity`, `SettingsController`, `FabAndModalsController`):**
+  - Activado `android:enableOnBackInvokedCallback="true"` en `AndroidManifest.xml`.
+  - Registrados `OnBackInvokedCallback` (API 33) y `OnBackAnimationCallback` (API 34+) con previsualización fluida a 120 Hz replicando exactamente la prioridad interna de `onBackPressed()` (editor de texto → PDF → galería → conflicto/progreso → selector de idioma → modal → Quick Settings/Favoritos → ajustes → almacenamiento → burbujas FAB → selección → búsqueda → categoría → subir carpeta → portapapeles).
+  - Sincronización dinámica mediante `syncBackCallbackState()`: cuando el usuario está en la raíz del volumen sin overlays, selección, búsqueda, categoría ni portapapeles activos, el callback se desregistra para permitir el **Back-to-Home predictivo nativo** de Android hacia el launcher.
+- **Memoria de posición de scroll al navegar (`MainActivity`):**
+  - Registro ligero `ScrollAnchor(index, topPx, viewMode)` en un caché LRU acotado (`LinkedHashMap`, máximo 64 rutas) respetando el padding superior de `explorerList` mediante `setSelectionFromTop`.
+  - Guarda la posición al entrar en subcarpetas, cambiar de volumen, iniciar búsqueda o activar categorías; la restaura automáticamente al subir de carpeta (`goUp()`), pulsar un breadcrumb ancestro, volver a un volumen visitado o salir de búsqueda/categoría.
+  - Prioridad absoluta garantizada para `pendingRevealPath` (*Ir a ubicación*), validación de coherencia con `viewMode` (`list` vs `grid`) y acotación segura del índice si cambiaron los archivos.
+
+### Permisos y compatibilidad
+- Mantenidos estrictamente los mismos **5 permisos** y cero dependencias externas.
+
+---
+
 ## [v0.7.1] (`versionCode 14`) — 2026-12-10
 
 ### Correcciones en Visor PDF y Gestos (`PdfViewerController`, `ZoomImageView`)
