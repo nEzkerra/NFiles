@@ -21,13 +21,16 @@ import com.nfiles.app.FileModels.FileItem;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 /**
  * 120 Hz fullscreen Swipe Gallery overlay with pre-fetched image cache,
- * bottom lazy-bound thumbnail filmstrip, live favorites sync, share, properties,
- * and inline single-photo delete confirmation.
+ * bottom lazy-bound thumbnail filmstrip, ordered multi-selection & batch share,
+ * live favorites sync, properties, and inline single-photo delete confirmation.
  */
 final class GalleryOverlayController {
 
@@ -36,7 +39,7 @@ final class GalleryOverlayController {
         boolean toggleFavorite(String path);
         boolean isShowHidden();
         void openProperties(String path);
-        void shareFile(String path);
+        void shareFiles(List<String> paths);
         void deleteSingleFile(String path, Runnable onDeletedSuccess);
         void showToast(String msg);
         void syncBackgroundBlur();
@@ -58,6 +61,7 @@ final class GalleryOverlayController {
 
     private boolean open = false;
     private final List<FileItem> items = new ArrayList<>();
+    private final LinkedHashSet<String> selectedPaths = new LinkedHashSet<>();
     private int currentIndex = 0;
     private int loadToken = 0;
 
@@ -66,12 +70,14 @@ final class GalleryOverlayController {
     private TextView counterTv;
     private TextView titleTv;
     private TextView zoomBadge;
+    private ImageView selectBtn;
     private ImageView favBtn;
     private ImageView closeBtn;
 
     private FrameLayout stageWrap;
     private ZoomImageView zoomIv;
     private ProgressBar loadingPb;
+    private TextView stageOrderPill;
     private TextView prevBtn;
     private TextView nextBtn;
     private TextView resetPill;
@@ -154,6 +160,13 @@ final class GalleryOverlayController {
         zbLp.rightMargin = dp(8);
         topBar.addView(zoomBadge, zbLp);
 
+        selectBtn = new ImageView(ctx);
+        selectBtn.setScaleType(ImageView.ScaleType.CENTER);
+        selectBtn.setOnClickListener(v -> toggleCurrentSelection());
+        LinearLayout.LayoutParams sbLp = new LinearLayout.LayoutParams(dp(38), dp(38));
+        sbLp.rightMargin = dp(8);
+        topBar.addView(selectBtn, sbLp);
+
         favBtn = new ImageView(ctx);
         favBtn.setScaleType(ImageView.ScaleType.CENTER);
         favBtn.setBackground(ThemePalette.rippleOval(
@@ -203,6 +216,19 @@ final class GalleryOverlayController {
         loadingPb = new ProgressBar(ctx);
         loadingPb.setVisibility(View.GONE);
         stageWrap.addView(loadingPb, new FrameLayout.LayoutParams(dp(34), dp(34), Gravity.CENTER));
+
+        stageOrderPill = new TextView(ctx);
+        stageOrderPill.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        stageOrderPill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        stageOrderPill.setSingleLine(true);
+        stageOrderPill.setPadding(dp(11), dp(5), dp(11), dp(5));
+        stageOrderPill.setVisibility(View.GONE);
+        FrameLayout.LayoutParams sopLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP | Gravity.START);
+        sopLp.leftMargin = dp(14);
+        sopLp.topMargin = dp(12);
+        stageWrap.addView(stageOrderPill, sopLp);
 
         prevBtn = makeNavCircle("‹", v -> stepRelative(-1));
         FrameLayout.LayoutParams plp = new FrameLayout.LayoutParams(dp(38), dp(38), Gravity.START | Gravity.CENTER_VERTICAL);
@@ -271,6 +297,10 @@ final class GalleryOverlayController {
         actionRow.setPadding(dp(14), dp(2), dp(14), 0);
 
         propsBtn = makeBottomPill(Color.WHITE, () -> {
+            if (!selectedPaths.isEmpty()) {
+                toggleSelectAll();
+                return;
+            }
             FileItem cur = getCurrentItem();
             if (cur == null) return;
             close();
@@ -281,14 +311,24 @@ final class GalleryOverlayController {
         actionRow.addView(propsBtn, b1);
 
         shareBtn = makeBottomPill(Color.WHITE, () -> {
+            if (!selectedPaths.isEmpty()) {
+                host.shareFiles(new ArrayList<>(selectedPaths));
+                return;
+            }
             FileItem cur = getCurrentItem();
-            if (cur != null) host.shareFile(cur.path);
+            if (cur != null) host.shareFiles(Collections.singletonList(cur.path));
         });
         LinearLayout.LayoutParams b2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         b2.rightMargin = dp(8);
         actionRow.addView(shareBtn, b2);
 
-        deleteBtn = makeBottomPill(0xFFFF6B6B, this::promptDeleteCurrent);
+        deleteBtn = makeBottomPill(0xFFFF6B6B, () -> {
+            if (!selectedPaths.isEmpty()) {
+                clearSelection();
+                return;
+            }
+            promptDeleteCurrent();
+        });
         actionRow.addView(deleteBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         bottomPanel.addView(actionRow, new LinearLayout.LayoutParams(
@@ -387,6 +427,7 @@ final class GalleryOverlayController {
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         tv.setGravity(Gravity.CENTER);
         tv.setSingleLine(true);
+        tv.setEllipsize(TextUtils.TruncateAt.END);
         tv.setPadding(dp(8), dp(10), dp(8), dp(10));
         tv.setBackground(ThemePalette.rippleMask(
                 ThemePalette.rounded(0x1CFFFFFF, dp(99), 0, 0), 0x33FFFFFF, dp(99)));
@@ -407,14 +448,11 @@ final class GalleryOverlayController {
         resetPill.setTextColor(theme.accentOn);
         resetPill.setBackground(ThemePalette.rippleMask(
                 ThemePalette.rounded(theme.accent, dp(99), 0, 0), theme.ripple, dp(99)));
-        propsBtn.setText(strings.get("gallery_props"));
-        shareBtn.setText(strings.get("share"));
-        deleteBtn.setText(strings.get("delete"));
         delCancelBtn.setText(strings.get("cancel"));
         delConfirmBtn.setText(strings.get("confirm_delete"));
+        syncSelectionUi(false);
         if (open) {
             syncFavIcon(false);
-            updateFilmstripSelection();
         }
     }
 
@@ -426,6 +464,7 @@ final class GalleryOverlayController {
         if (targetPath == null || targetPath.isEmpty()) return;
         loadToken++;
         items.clear();
+        selectedPaths.clear();
         if (siblingImages != null) {
             items.addAll(siblingImages);
         }
@@ -471,7 +510,7 @@ final class GalleryOverlayController {
                 int newIdx = findIndexByPath(activePath);
                 currentIndex = newIdx >= 0 ? newIdx : 0;
                 rebuildFilmstrip();
-                updateHeaderMeta();
+                syncSelectionUi(false);
                 syncArrowButtons();
                 prefetchAdjacent();
             });
@@ -484,6 +523,11 @@ final class GalleryOverlayController {
             hideDeleteConfirm();
             return;
         }
+        if (!selectedPaths.isEmpty()) {
+            clearSelection();
+            return;
+        }
+        selectedPaths.clear();
         open = false;
         loadToken++;
         host.syncBackgroundBlur();
@@ -531,10 +575,10 @@ final class GalleryOverlayController {
 
         zoomBadge.setVisibility(View.GONE);
         resetPill.setVisibility(View.GONE);
-        updateHeaderMeta();
         syncFavIcon(false);
         syncArrowButtons();
-        updateFilmstripSelection();
+        syncSelectionUi(false);
+        scrollFilmstripToCurrent();
 
         Bitmap cached = fullResCache.get(cur.path);
         if (cached != null && !cached.isRecycled()) {
@@ -593,10 +637,147 @@ final class GalleryOverlayController {
         }
     }
 
+    private void toggleCurrentSelection() {
+        FileItem cur = getCurrentItem();
+        if (cur == null) return;
+        if (selectedPaths.contains(cur.path)) {
+            selectedPaths.remove(cur.path);
+        } else {
+            selectedPaths.add(cur.path);
+        }
+        syncSelectionUi(true);
+    }
+
+    private void toggleSelectByIndex(int idx) {
+        if (idx < 0 || idx >= items.size()) return;
+        String path = items.get(idx).path;
+        if (selectedPaths.contains(path)) {
+            selectedPaths.remove(path);
+        } else {
+            selectedPaths.add(path);
+        }
+        syncSelectionUi(idx == currentIndex);
+    }
+
+    private boolean isAllSelected() {
+        if (items.isEmpty() || selectedPaths.size() < items.size()) return false;
+        for (FileItem item : items) {
+            if (!selectedPaths.contains(item.path)) return false;
+        }
+        return true;
+    }
+
+    private void toggleSelectAll() {
+        if (items.isEmpty()) return;
+        if (isAllSelected()) {
+            selectedPaths.clear();
+        } else {
+            for (FileItem item : items) {
+                selectedPaths.add(item.path);
+            }
+        }
+        syncSelectionUi(false);
+    }
+
+    private void clearSelection() {
+        if (selectedPaths.isEmpty()) return;
+        selectedPaths.clear();
+        syncSelectionUi(false);
+    }
+
+    private Map<String, Integer> buildSelectionOrderMap() {
+        Map<String, Integer> map = new HashMap<>(Math.max(4, selectedPaths.size() * 2));
+        int order = 1;
+        for (String p : selectedPaths) {
+            map.put(p, order++);
+        }
+        return map;
+    }
+
+    private void syncSelectionUi(boolean popSelectBtn) {
+        boolean hasSel = !selectedPaths.isEmpty();
+        Map<String, Integer> orderMap = hasSel ? buildSelectionOrderMap() : Collections.emptyMap();
+        FileItem cur = getCurrentItem();
+        Integer curOrder = (cur != null && hasSel) ? orderMap.get(cur.path) : null;
+        boolean curSelected = curOrder != null;
+
+        // Top-bar quick selection button
+        if (curSelected) {
+            selectBtn.setImageDrawable(NFilesIcons.of(ctx, NFilesIcons.CHECK, theme.accentOn, 16f));
+            selectBtn.setBackground(ThemePalette.rippleOval(
+                    ThemePalette.oval(theme.accent, 0, 0), theme.ripple));
+        } else {
+            selectBtn.setImageDrawable(NFilesIcons.of(ctx, NFilesIcons.CHECK, Color.WHITE, 16f));
+            selectBtn.setBackground(ThemePalette.rippleOval(
+                    ThemePalette.oval(0xB818181A, dp(1), 0x26FFFFFF), 0x33FFFFFF));
+        }
+        if (popSelectBtn) {
+            selectBtn.setScaleX(0.65f);
+            selectBtn.setScaleY(0.65f);
+            selectBtn.animate().scaleX(1f).scaleY(1f).setDuration(210L).setInterpolator(UiKit.QS_SPRING).start();
+        }
+
+        // Discreet #N pill in stageWrap top-left
+        if (curSelected) {
+            stageOrderPill.setText("#" + curOrder);
+            stageOrderPill.setTextColor(theme.accentOn);
+            stageOrderPill.setBackground(ThemePalette.rounded(theme.accent, dp(99), 0, 0));
+            stageOrderPill.setVisibility(View.VISIBLE);
+        } else {
+            stageOrderPill.setVisibility(View.GONE);
+        }
+
+        // Header counter & title
+        updateHeaderMeta();
+
+        // Adaptive 3-pill bottom action bar
+        if (hasSel) {
+            boolean allSel = isAllSelected();
+            propsBtn.setText(strings.get(allSel ? "gallery_select_none" : "gallery_select_all"));
+            propsBtn.setTextColor(Color.WHITE);
+            propsBtn.setBackground(ThemePalette.rippleMask(
+                    ThemePalette.rounded(allSel ? 0x2CFFFFFF : 0x1CFFFFFF, dp(99),
+                            allSel ? dp(1) : 0, allSel ? theme.accent : 0),
+                    0x33FFFFFF, dp(99)));
+
+            shareBtn.setText(strings.fmt("gallery_share_count", selectedPaths.size()));
+            shareBtn.setTextColor(theme.accentOn);
+            shareBtn.setBackground(ThemePalette.rippleMask(
+                    ThemePalette.rounded(theme.accent, dp(99), 0, 0), theme.ripple, dp(99)));
+
+            deleteBtn.setText(strings.get("gallery_clear_sel"));
+            deleteBtn.setTextColor(Color.WHITE);
+            deleteBtn.setBackground(ThemePalette.rippleMask(
+                    ThemePalette.rounded(0x1CFFFFFF, dp(99), 0, 0), 0x33FFFFFF, dp(99)));
+        } else {
+            propsBtn.setText(strings.get("gallery_props"));
+            propsBtn.setTextColor(Color.WHITE);
+            propsBtn.setBackground(ThemePalette.rippleMask(
+                    ThemePalette.rounded(0x1CFFFFFF, dp(99), 0, 0), 0x33FFFFFF, dp(99)));
+
+            shareBtn.setText(strings.get("share"));
+            shareBtn.setTextColor(Color.WHITE);
+            shareBtn.setBackground(ThemePalette.rippleMask(
+                    ThemePalette.rounded(0x1CFFFFFF, dp(99), 0, 0), 0x33FFFFFF, dp(99)));
+
+            deleteBtn.setText(strings.get("delete"));
+            deleteBtn.setTextColor(0xFFFF6B6B);
+            deleteBtn.setBackground(ThemePalette.rippleMask(
+                    ThemePalette.rounded(0x1CFFFFFF, dp(99), 0, 0), 0x33FFFFFF, dp(99)));
+        }
+
+        updateFilmstripVisuals(orderMap);
+    }
+
     private void updateHeaderMeta() {
         FileItem cur = getCurrentItem();
         if (cur == null) return;
-        counterTv.setText(strings.fmt("gallery_counter", currentIndex + 1, Math.max(1, items.size())));
+        int total = Math.max(1, items.size());
+        if (!selectedPaths.isEmpty()) {
+            counterTv.setText(strings.fmt("gallery_counter_sel", currentIndex + 1, total, selectedPaths.size()));
+        } else {
+            counterTv.setText(strings.fmt("gallery_counter", currentIndex + 1, total));
+        }
         titleTv.setText(cur.name);
     }
 
@@ -628,22 +809,49 @@ final class GalleryOverlayController {
         int slotW = dp(58);
         int slotH = dp(48);
         int gap = dp(8);
+        int badgeSize = dp(18);
         for (int i = 0; i < items.size(); i++) {
             final int idx = i;
             FrameLayout slot = new FrameLayout(ctx);
             slot.setClipToOutline(true);
 
+            // Index 0: thumbIv (required by bindVisibleFilmstrip)
             ImageView thumbIv = new ImageView(ctx);
             thumbIv.setScaleType(ImageView.ScaleType.CENTER_CROP);
             slot.addView(thumbIv, UiKit.matchParent());
 
+            // Index 1: fallbackIv (required by bindVisibleFilmstrip)
             ImageView fallbackIv = new ImageView(ctx);
             fallbackIv.setScaleType(ImageView.ScaleType.CENTER);
             fallbackIv.setImageDrawable(NFilesIcons.of(ctx, NFilesIcons.IMAGE, 0x70FFFFFF, 18f));
             slot.addView(fallbackIv, UiKit.matchParent());
 
+            // Index 2: circular selection order / quick-check badge
+            TextView orderBadge = new TextView(ctx);
+            orderBadge.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+            orderBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
+            orderBadge.setGravity(Gravity.CENTER);
+            orderBadge.setIncludeFontPadding(false);
+            orderBadge.setSingleLine(true);
+            orderBadge.setVisibility(View.GONE);
+            orderBadge.setOnClickListener(v -> toggleSelectByIndex(idx));
+            FrameLayout.LayoutParams bLp = new FrameLayout.LayoutParams(
+                    badgeSize, badgeSize, Gravity.TOP | Gravity.END);
+            bLp.topMargin = dp(3);
+            bLp.rightMargin = dp(3);
+            slot.addView(orderBadge, bLp);
+
+            slot.setOnLongClickListener(v -> {
+                toggleSelectByIndex(idx);
+                return true;
+            });
+
             slot.setOnClickListener(v -> {
-                if (idx != currentIndex) {
+                if (idx == currentIndex) {
+                    if (!selectedPaths.isEmpty()) {
+                        toggleSelectByIndex(idx);
+                    }
+                } else {
                     int dir = idx > currentIndex ? 1 : -1;
                     currentIndex = idx;
                     showCurrentItem(dir);
@@ -661,14 +869,42 @@ final class GalleryOverlayController {
     }
 
     private void updateFilmstripSelection() {
+        updateFilmstripVisuals(selectedPaths.isEmpty() ? Collections.emptyMap() : buildSelectionOrderMap());
+        scrollFilmstripToCurrent();
+    }
+
+    private void updateFilmstripVisuals(Map<String, Integer> orderMap) {
         int borderW = dp(2);
-        for (int i = 0; i < thumbSlots.size(); i++) {
+        boolean hasSel = !selectedPaths.isEmpty();
+        for (int i = 0; i < thumbSlots.size() && i < items.size(); i++) {
             FrameLayout slot = thumbSlots.get(i);
             boolean active = i == currentIndex;
-            slot.setBackground(ThemePalette.rounded(0xFF1A1A1E, dp(10),
-                    active ? borderW : dp(1), active ? theme.accent : 0x22FFFFFF));
-            slot.setAlpha(active ? 1f : 0.56f);
+            Integer order = hasSel ? orderMap.get(items.get(i).path) : null;
+            boolean isSel = order != null;
+
+            int strokeW = active ? borderW : (isSel ? dp(1.5f) : dp(1));
+            int strokeCol = (active || isSel) ? theme.accent : 0x22FFFFFF;
+            slot.setBackground(ThemePalette.rounded(0xFF1A1A1E, dp(10), strokeW, strokeCol));
+            slot.setAlpha(active ? 1f : (isSel ? 0.92f : 0.56f));
+
+            TextView badge = (TextView) slot.getChildAt(2);
+            if (isSel) {
+                badge.setText(String.valueOf(order));
+                badge.setTextColor(theme.accentOn);
+                badge.setBackground(ThemePalette.oval(theme.accent, 0, 0));
+                badge.setVisibility(View.VISIBLE);
+            } else if (hasSel) {
+                badge.setText("✓");
+                badge.setTextColor(0x99FFFFFF);
+                badge.setBackground(ThemePalette.oval(0x99101012, dp(1), 0x66FFFFFF));
+                badge.setVisibility(View.VISIBLE);
+            } else {
+                badge.setVisibility(View.GONE);
+            }
         }
+    }
+
+    private void scrollFilmstripToCurrent() {
         if (currentIndex >= 0 && currentIndex < thumbSlots.size()) {
             final View target = thumbSlots.get(currentIndex);
             filmstripScroll.post(() -> {
@@ -728,11 +964,13 @@ final class GalleryOverlayController {
         hideDeleteConfirm();
         host.deleteSingleFile(targetPath, () -> {
             if (!open) return;
+            selectedPaths.remove(targetPath);
             fullResCache.remove(targetPath);
             int removedIdx = findIndexByPath(targetPath);
             if (removedIdx >= 0) {
                 items.remove(removedIdx);
                 if (items.isEmpty()) {
+                    selectedPaths.clear();
                     close();
                     return;
                 }

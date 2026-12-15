@@ -1,5 +1,26 @@
 # Changelog — NFiles (`com.nfiles.app`)
 
+## [v0.9.0] (`versionCode 17`) — 2026-12-15
+
+### Nuevas características — Selección múltiple y compartir masivo en Galería Swipe (`GalleryOverlayController`, `MainActivity`, `FileRepository`, `AppStrings`)
+- **Selección rápida ordenada (`#1`, `#2`…) dentro de la Galería Swipe:**
+  - Añadido estado ordenado `LinkedHashSet<String> selectedPaths` (se limpia al abrir y al cerrar definitivamente) y botón circular **`✓`** (`selectBtn`, `38dp × 38dp`) en `topBar` junto a Favoritos para marcar/desmarcar la foto visible sin interrumpir el swipe a 120 Hz ni el zoom.
+  - Cuando hay selección activa: `selectBtn` se rellena con `theme.accent` sobre las fotos marcadas, `stageWrap` muestra una píldora discreta **`#N`** en la esquina superior izquierda y `counterTv` pasa a formato **`X / Y · N SEL.`**.
+- **Tira de miniaturas interactiva con insignias de orden:**
+  - Añadida insignia circular de orden en el índice `2` de cada miniatura (preservando intactos `thumbIv` en índice `0` y `fallbackIv` en índice `1` para el lazy-binding).
+  - Pulsación larga sobre cualquier miniatura, clic en su insignia `✓`/`#N` o clic sobre la miniatura activa (en modo selección) alterna su selección; tocar cualquier otra miniatura navega a ella en grande sin perder la selección acumulada.
+- **Barra inferior adaptativa de 3 píldoras y cierre seguro en 2 pasos:**
+  - En modo normal conserva **`Propiedades` | `Compartir` | `Borrar`**; al activar selección reutiliza las mismas 3 píldoras como **`Todo` / `Ninguno` | `Compartir (N)`** (destacada en `theme.accent` / `theme.accentOn`) **`| Limpiar`**.
+  - Al pulsar Atrás/Cerrar con selección activa limpia primero la selección; al segundo toque cierra la galería. Borrar una foto marcada la elimina también de `selectedPaths`.
+- **Compartir masivo compatible con mensajería y galerías (`FileRepository`):**
+  - Actualizado `GalleryOverlayController.Host.shareFiles(List<String>)` conectado a `repo.shareFilesNative(...)`.
+  - En `ACTION_SEND_MULTIPLE`, detecta automáticamente si todos los archivos son imágenes (`isPreviewableImageExtension`) para enviar MIME **`image/*`** en lugar de `*/*`.
+- **Localización y permisos:**
+  - Añadidas **5 claves simétricas** (`gallery_select_all`, `gallery_select_none`, `gallery_clear_sel`, `gallery_share_count`, `gallery_counter_sel`) en los **9 idiomas** (**272 claves verificadas**).
+  - Mantenidos estrictamente los **5 permisos** y cero dependencias externas.
+
+---
+
 ## [v0.8.1] (`versionCode 16`) — 2026-12-11
 
 ### Corrección y mejora del gesto atrás predictivo a 120 Hz (`MainActivity`, `SettingsController`, `UiKit`)

@@ -320,8 +320,9 @@ public class MainActivity extends Activity {
             @Override public void openProperties(String path) {
                 quickPeekCtrl.openQuickPeek(modalCard, path, !getSearchQuery().isEmpty() || activeCategory != null, true);
             }
-            @Override public void shareFile(String path) {
-                String res = repo.shareFilesNative(MainActivity.this, Collections.singletonList(path));
+            @Override public void shareFiles(List<String> paths) {
+                if (paths == null || paths.isEmpty()) return;
+                String res = repo.shareFilesNative(MainActivity.this, paths);
                 if (!"OK".equals(res)) showToast(res);
             }
             @Override public void deleteSingleFile(String path, Runnable onDeletedSuccess) {

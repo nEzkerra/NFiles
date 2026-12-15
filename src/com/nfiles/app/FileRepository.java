@@ -1500,9 +1500,13 @@ public final class FileRepository {
     public String shareFilesNative(Activity activity, List<String> paths) {
         try {
             ArrayList<Uri> uris = new ArrayList<>();
+            List<File> validFiles = new ArrayList<>();
             for (String p : paths) {
                 File f = new File(p);
-                if (f.exists() && f.isFile()) uris.add(NFilesProvider.uriForFile(f));
+                if (f.exists() && f.isFile()) {
+                    uris.add(NFilesProvider.uriForFile(f));
+                    validFiles.add(f);
+                }
             }
             if (uris.isEmpty()) return strings.get("err_share_files_only");
 
@@ -1510,11 +1514,18 @@ public final class FileRepository {
             if (uris.size() == 1) {
                 intent = new Intent(Intent.ACTION_SEND);
                 intent.putExtra(Intent.EXTRA_STREAM, uris.get(0));
-                intent.setType(NFilesProvider.guessMimeType(new File(paths.get(0)).getName()));
+                intent.setType(NFilesProvider.guessMimeType(validFiles.get(0).getName()));
             } else {
                 intent = new Intent(Intent.ACTION_SEND_MULTIPLE);
                 intent.putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris);
-                intent.setType("*/*");
+                boolean allImages = true;
+                for (File f : validFiles) {
+                    if (!isPreviewableImageExtension(getExtension(f.getName()))) {
+                        allImages = false;
+                        break;
+                    }
+                }
+                intent.setType(allImages ? "image/*" : "*/*");
             }
             intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             activity.startActivity(Intent.createChooser(intent, strings.get("chooser_share")));
