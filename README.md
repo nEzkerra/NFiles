@@ -2,6 +2,9 @@
 
 Explorador de archivos para Android (`com.nfiles.app`) escrito en Java puro, sin Gradle, sin AndroidX y sin dependencias externas. Compila directamente con las herramientas del SDK 35 (`aapt2`, `javac`, `d8`, `zipalign` y `apksigner`) y construye toda su interfaz mediante vistas personalizadas en `Canvas`.
 
+> [!NOTE]
+> **Hecho 100 % con IA:** Todo el código de NFiles se ha generado mediante *vibecoding* con Google Antigravity. Se indica de forma explícita desde el inicio para quienes prefieran evitar software desarrollado con IA.
+
 ## Arquitectura y visores
 
 Todo el proyecto se apoya únicamente en las APIs estándar de Android (API 29 a 35). La navegación funciona a 120 Hz e incluye gesto atrás predictivo nativo (`OnBackAnimationCallback` en Android 14+) con vista previa en vivo de la carpeta anterior, además de memoria de posición de scroll por ruta mediante caché LRU.
