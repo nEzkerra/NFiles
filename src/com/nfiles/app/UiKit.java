@@ -235,6 +235,7 @@ final class UiKit {
         overlay.setAlpha(0f);
         card.setScaleX(1f);
         card.setScaleY(1f);
+        card.setTranslationX(0f);
         card.setTranslationY(ThemePalette.dp(overlay.getContext(), slideDp));
         card.setAlpha(0f);
         overlay.setVisibility(View.VISIBLE);
@@ -258,7 +259,50 @@ final class UiKit {
         overlay.animate()
                 .alpha(0f)
                 .setDuration(cardDur + 10)
-                .withEndAction(() -> overlay.setVisibility(View.GONE))
+                .withEndAction(() -> {
+                    overlay.setVisibility(View.GONE);
+                    card.setTranslationX(0f);
+                    card.setTranslationY(0f);
+                })
+                .start();
+    }
+
+    static void animateSideSheetIn(View overlay, View card, int slideDp) {
+        overlay.animate().cancel();
+        overlay.animate().withEndAction(null);
+        card.animate().cancel();
+        overlay.setAlpha(0f);
+        card.setScaleX(1f);
+        card.setScaleY(1f);
+        card.setTranslationY(0f);
+        card.setTranslationX(ThemePalette.dp(overlay.getContext(), slideDp));
+        card.setAlpha(0f);
+        overlay.setVisibility(View.VISIBLE);
+        overlay.animate().alpha(1f).setDuration(190L).start();
+        card.animate()
+                .translationX(0f).alpha(1f)
+                .setDuration(240L)
+                .setInterpolator(EASE_OUT)
+                .start();
+    }
+
+    static void animateSideSheetOut(View overlay, View card, int slideDp) {
+        card.animate().cancel();
+        overlay.animate().cancel();
+        int cardDur = slideDp >= 40 ? 160 : 150;
+        card.animate()
+                .translationX(ThemePalette.dp(overlay.getContext(), slideDp))
+                .alpha(0f)
+                .setDuration(cardDur)
+                .start();
+        overlay.animate()
+                .alpha(0f)
+                .setDuration(cardDur + 10)
+                .withEndAction(() -> {
+                    overlay.setVisibility(View.GONE);
+                    card.setTranslationX(0f);
+                    card.setTranslationY(0f);
+                })
                 .start();
     }
 
@@ -298,11 +342,18 @@ final class UiKit {
     }
 
     static final class MaxHeightScrollView extends ScrollView {
-        private final int maxHeightPx;
+        private int maxHeightPx;
 
         MaxHeightScrollView(Context ctx, int maxHeightPx) {
             super(ctx);
             this.maxHeightPx = maxHeightPx;
+        }
+
+        void setMaxHeightPx(int maxHeightPx) {
+            if (this.maxHeightPx != maxHeightPx) {
+                this.maxHeightPx = maxHeightPx;
+                requestLayout();
+            }
         }
 
         @Override

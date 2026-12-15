@@ -1,5 +1,14 @@
 # Changelog — NFiles (`com.nfiles.app`)
 
+## [v0.9.1] — 2026-12-15
+
+### Quick Peek adaptable en horizontal
+- Al girar el teléfono a horizontal, Quick Peek mantiene la misma anchura que en vertical y se ancla al borde derecho respetando la barra de estado y los recortes laterales (`displayCutout`), con entrada, salida y gesto atrás predictivo horizontales.
+- Cabecera, pestañas y botones de acción (`Renombrar`, `Borrar`, `Abrir`) quedan siempre fijos y visibles mientras el contenido central usa un contenedor scrollable acotado a la altura disponible.
+- Ajuste compacto automático en horizontal para el reproductor de audio FFT, vídeo, imagen y PDF con adaptación en vivo al rotar sin cerrar Quick Peek.
+
+---
+
 ## [v0.9.0] — 2026-12-15
 
 ### Selección múltiple en la galería de imágenes

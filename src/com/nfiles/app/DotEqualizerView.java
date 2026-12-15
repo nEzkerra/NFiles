@@ -26,6 +26,7 @@ public final class DotEqualizerView extends View {
 
     private int accentColor = 0xFFE0242C;
     private int inactiveColor = 0x20FFFFFF;
+    private int preferredHeightDp = 92;
     private boolean playing = false;
     private boolean loopScheduled = false;
     private long lastFrameMs = 0L;
@@ -91,6 +92,14 @@ public final class DotEqualizerView extends View {
         invalidate();
     }
 
+    public void setPreferredHeightDp(int heightDp) {
+        int clamped = Math.max(40, heightDp);
+        if (this.preferredHeightDp != clamped) {
+            this.preferredHeightDp = clamped;
+            requestLayout();
+        }
+    }
+
     public void setPlaying(boolean playing) {
         this.playing = playing;
         if (!playing) {
@@ -145,7 +154,7 @@ public final class DotEqualizerView extends View {
 
     @Override
     protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-        int desiredH = ThemePalette.dp(getContext(), 92);
+        int desiredH = ThemePalette.dp(getContext(), preferredHeightDp);
         int w = MeasureSpec.getSize(widthMeasureSpec);
         setMeasuredDimension(w, resolveSize(desiredH, heightMeasureSpec));
     }

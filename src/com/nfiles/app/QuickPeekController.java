@@ -60,6 +60,8 @@ final class QuickPeekController {
         void copyToClipboard(String label, String text, String toastMsg);
         void hideKeyboard();
         String getActiveVolumeRoot();
+        boolean isLandscapeModal();
+        int getModalAvailableHeightPx();
     }
 
     private final Context ctx;
@@ -73,6 +75,19 @@ final class QuickPeekController {
     private AudioDotEngine activeAudioEngine = null;
     private DotEqualizerView activeAudioEq = null;
     private boolean hasActivePdfSession = false;
+
+    // Live responsive layout refs (updated cleanly on rotation without closing Quick Peek)
+    private LinearLayout activeTabSeg = null;
+    private UiKit.MaxHeightScrollView activeOverviewScroll = null;
+    private UiKit.MaxHeightScrollView activePropsScroll = null;
+    private View activeMediaPreviewView = null;
+    private int activeMediaPortraitDp = 225;
+    private boolean activeMediaIsPdf = false;
+    private LinearLayout activeAudioPlayerCard = null;
+    private View activeAudioSeekBack = null;
+    private View activeAudioPlayPause = null;
+    private View activeAudioSeekFwd = null;
+    private boolean activeHasGoToLocation = false;
 
     QuickPeekController(Context ctx, ThemePalette theme, AppStrings strings,
                         FileRepository repo, PdfViewerController pdfCtrl, Host host) {
@@ -118,10 +133,103 @@ final class QuickPeekController {
             hasActivePdfSession = false;
             pdfCtrl.closeActiveSession();
         }
+        clearResponsiveRefs();
+    }
+
+    private void clearResponsiveRefs() {
+        activeTabSeg = null;
+        activeOverviewScroll = null;
+        activePropsScroll = null;
+        activeMediaPreviewView = null;
+        activeMediaIsPdf = false;
+        activeAudioPlayerCard = null;
+        activeAudioSeekBack = null;
+        activeAudioPlayPause = null;
+        activeAudioSeekFwd = null;
+        activeHasGoToLocation = false;
     }
 
     void onDestroy() {
         onModalClosed();
+    }
+
+    void updateLayoutForOrientation() {
+        if (!host.isModalOpen() || activeOverviewScroll == null) return;
+        applyResponsiveSizing();
+    }
+
+    private int computeBodyMaxHeightPx(boolean landscape, boolean hasGoToLocation) {
+        int availH = host.getModalAvailableHeightPx();
+        int chromeH = dp(landscape ? 158 : 206) + (hasGoToLocation ? dp(48) : 0);
+        return Math.max(dp(112), availH - chromeH);
+    }
+
+    private void applyResponsiveSizing() {
+        boolean landscape = host.isLandscapeModal();
+        int bodyMaxH = computeBodyMaxHeightPx(landscape, activeHasGoToLocation);
+        int vGap = dp(landscape ? 8 : 12);
+
+        if (activeTabSeg != null && activeTabSeg.getLayoutParams() instanceof LinearLayout.LayoutParams) {
+            LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) activeTabSeg.getLayoutParams();
+            lp.topMargin = vGap;
+            activeTabSeg.setLayoutParams(lp);
+        }
+        if (activeOverviewScroll != null) {
+            activeOverviewScroll.setMaxHeightPx(bodyMaxH);
+            if (activeOverviewScroll.getLayoutParams() instanceof LinearLayout.LayoutParams) {
+                LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) activeOverviewScroll.getLayoutParams();
+                lp.topMargin = vGap;
+                lp.bottomMargin = vGap;
+                activeOverviewScroll.setLayoutParams(lp);
+            }
+        }
+        if (activePropsScroll != null) {
+            activePropsScroll.setMaxHeightPx(landscape ? bodyMaxH : Math.min(dp(310), bodyMaxH));
+            if (activePropsScroll.getLayoutParams() instanceof LinearLayout.LayoutParams) {
+                LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) activePropsScroll.getLayoutParams();
+                lp.topMargin = vGap;
+                lp.bottomMargin = vGap;
+                activePropsScroll.setLayoutParams(lp);
+            }
+        }
+        if (activeMediaPreviewView != null && activeMediaPreviewView.getLayoutParams() != null) {
+            int targetH;
+            if (landscape) {
+                int reserve = activeMediaIsPdf ? dp(46) : 0;
+                targetH = Math.max(dp(110), Math.min(dp(activeMediaPortraitDp), bodyMaxH - reserve));
+            } else {
+                targetH = dp(activeMediaPortraitDp);
+            }
+            ViewGroup.LayoutParams lp = activeMediaPreviewView.getLayoutParams();
+            if (lp.height != targetH) {
+                lp.height = targetH;
+                activeMediaPreviewView.setLayoutParams(lp);
+            }
+        }
+        if (activeAudioEq != null) {
+            int eqDp = landscape ? Math.max(46, Math.min(64, (int) ((bodyMaxH - dp(116)) / ctx.getResources().getDisplayMetrics().density))) : 92;
+            activeAudioEq.setPreferredHeightDp(eqDp);
+        }
+        if (activeAudioPlayerCard != null) {
+            int padV = dp(landscape ? 10 : 15);
+            int padH = dp(landscape ? 12 : 15);
+            activeAudioPlayerCard.setPadding(padH, padV, padH, padV);
+        }
+        int seekSz = dp(landscape ? 36 : 44);
+        int playSz = dp(landscape ? 42 : 54);
+        updateSquareSize(activeAudioSeekBack, seekSz);
+        updateSquareSize(activeAudioPlayPause, playSz);
+        updateSquareSize(activeAudioSeekFwd, seekSz);
+    }
+
+    private static void updateSquareSize(View v, int sizePx) {
+        if (v == null || v.getLayoutParams() == null) return;
+        ViewGroup.LayoutParams lp = v.getLayoutParams();
+        if (lp.width != sizePx || lp.height != sizePx) {
+            lp.width = sizePx;
+            lp.height = sizePx;
+            v.setLayoutParams(lp);
+        }
     }
 
     void openQuickPeek(LinearLayout modalCard, String path, boolean allowGoToLocation) {
@@ -166,8 +274,15 @@ final class QuickPeekController {
 
     private void populateQuickPeekModal(LinearLayout modalCard, QuickPeekInfo info,
                                         boolean allowGoToLocation, boolean startOnPropsTab) {
+        clearResponsiveRefs();
         modalCard.removeAllViews();
         modalCard.addView(buildQuickPeekHeader(info));
+
+        boolean hasGoToLoc = allowGoToLocation && info.parentPath != null && !info.parentPath.isEmpty();
+        activeHasGoToLocation = hasGoToLoc;
+        boolean landscape = host.isLandscapeModal();
+        int bodyMaxH = computeBodyMaxHeightPx(landscape, hasGoToLoc);
+        int vGap = dp(landscape ? 8 : 12);
 
         LinearLayout tabSeg = new LinearLayout(ctx);
         tabSeg.setOrientation(LinearLayout.HORIZONTAL);
@@ -190,33 +305,42 @@ final class QuickPeekController {
 
         LinearLayout.LayoutParams tsLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        tsLp.topMargin = dp(12);
+        tsLp.topMargin = vGap;
         modalCard.addView(tabSeg, tsLp);
+        activeTabSeg = tabSeg;
 
         LinearLayout overviewPane = buildOverviewPane(info);
+        UiKit.MaxHeightScrollView overviewScroll = new UiKit.MaxHeightScrollView(ctx, bodyMaxH);
+        overviewScroll.setVerticalScrollBarEnabled(false);
+        overviewScroll.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
+        overviewScroll.addView(overviewPane, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         LinearLayout.LayoutParams bodyLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        bodyLp.topMargin = dp(12);
-        bodyLp.bottomMargin = dp(12);
-        modalCard.addView(overviewPane, bodyLp);
+        bodyLp.topMargin = vGap;
+        bodyLp.bottomMargin = vGap;
+        modalCard.addView(overviewScroll, bodyLp);
+        activeOverviewScroll = overviewScroll;
 
-        ScrollView propsScroll = buildPropertiesPane(info);
+        UiKit.MaxHeightScrollView propsScroll = buildPropertiesPane(info);
         LinearLayout.LayoutParams psLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        psLp.topMargin = dp(12);
-        psLp.bottomMargin = dp(12);
+        psLp.topMargin = vGap;
+        psLp.bottomMargin = vGap;
         modalCard.addView(propsScroll, psLp);
+        activePropsScroll = propsScroll;
 
-        setupTabSwitcher(tabOverview, tabProps, overviewPane, propsScroll, startOnPropsTab);
+        setupTabSwitcher(tabOverview, tabProps, overviewScroll, propsScroll, startOnPropsTab);
 
-        if (allowGoToLocation && info.parentPath != null && !info.parentPath.isEmpty()) {
+        if (hasGoToLoc) {
             LinearLayout.LayoutParams locLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            locLp.bottomMargin = dp(12);
+            locLp.bottomMargin = vGap;
             modalCard.addView(buildGoToLocationButton(info), locLp);
         }
 
         modalCard.addView(buildActionButtons(info));
+        applyResponsiveSizing();
     }
 
     private LinearLayout buildQuickPeekHeader(QuickPeekInfo info) {
@@ -364,6 +488,9 @@ final class QuickPeekController {
         }
         pageBox.addView(ziv, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(230), Gravity.CENTER));
+        activeMediaPreviewView = ziv;
+        activeMediaPortraitDp = 230;
+        activeMediaIsPdf = true;
 
         ImageView expandBtn = new ImageView(ctx);
         expandBtn.setScaleType(ImageView.ScaleType.CENTER);
@@ -564,6 +691,7 @@ final class QuickPeekController {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         pcLp.topMargin = dp(10);
         wrap.addView(playerCard, pcLp);
+        activeAudioPlayerCard = playerCard;
 
         DotEqualizerView eqView = new DotEqualizerView(ctx);
         eqView.setColors(theme.accent, theme.dark ? 0x20FFFFFF : 0x1E000000);
@@ -612,6 +740,7 @@ final class QuickPeekController {
 
         TextView seekBackBtn = makeSeekCircle(strings.get("audio_seek_back"));
         transportRow.addView(seekBackBtn, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        activeAudioSeekBack = seekBackBtn;
 
         ImageView playPauseBtn = new ImageView(ctx);
         playPauseBtn.setScaleType(ImageView.ScaleType.CENTER);
@@ -624,9 +753,11 @@ final class QuickPeekController {
         ppLp.leftMargin = dp(18);
         ppLp.rightMargin = dp(18);
         transportRow.addView(playPauseBtn, ppLp);
+        activeAudioPlayPause = playPauseBtn;
 
         TextView seekFwdBtn = makeSeekCircle(strings.get("audio_seek_fwd"));
         transportRow.addView(seekFwdBtn, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        activeAudioSeekFwd = seekFwdBtn;
 
         final long[] totalDurMs = {info.audioDurationMs};
 
@@ -752,6 +883,9 @@ final class QuickPeekController {
         ziv.setImageBitmap(info.previewBitmap);
         imgWrap.addView(ziv, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(235), Gravity.CENTER));
+        activeMediaPreviewView = ziv;
+        activeMediaPortraitDp = 235;
+        activeMediaIsPdf = false;
 
         ImageView expandBtn = new ImageView(ctx);
         expandBtn.setScaleType(ImageView.ScaleType.CENTER);
@@ -826,6 +960,9 @@ final class QuickPeekController {
         iv.setMaxHeight(dp(230));
         imgWrap.addView(iv, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(220), Gravity.CENTER));
+        activeMediaPreviewView = iv;
+        activeMediaPortraitDp = 220;
+        activeMediaIsPdf = false;
 
         if (info.dims != null) {
             addPreviewDimsBadge(imgWrap,
@@ -923,7 +1060,7 @@ final class QuickPeekController {
         return metaBox;
     }
 
-    private ScrollView buildPropertiesPane(QuickPeekInfo info) {
+    private UiKit.MaxHeightScrollView buildPropertiesPane(QuickPeekInfo info) {
         UiKit.MaxHeightScrollView propsScroll = new UiKit.MaxHeightScrollView(ctx, dp(310));
         propsScroll.setVerticalScrollBarEnabled(false);
         propsScroll.setVisibility(View.GONE);

@@ -142,6 +142,8 @@ public class MainActivity extends Activity {
     // Insets (px)
     private int safeTopPx;
     private int safeBottomPx;
+    private int safeLeftPx;
+    private int safeRightPx;
     private int imeBottomPx;
 
     // App State
@@ -390,6 +392,8 @@ public class MainActivity extends Activity {
             }
             @Override public void hideKeyboard() { MainActivity.this.hideKeyboard(); }
             @Override public String getActiveVolumeRoot() { return activeVolume != null ? activeVolume.rootPath : null; }
+            @Override public boolean isLandscapeModal() { return MainActivity.this.isLandscapeModal(); }
+            @Override public int getModalAvailableHeightPx() { return MainActivity.this.getModalAvailableHeightPx(); }
         });
 
         transferCtrl = new TransferOverlayController(this, theme, strings, mainHandler, new TransferOverlayController.Host() {
@@ -599,6 +603,19 @@ public class MainActivity extends Activity {
             resolveTheme();
             applyThemeToAllViews();
             if (localeChanged) loadVolumesAndRefresh(true);
+        }
+        folderPeekSnapshots.clear();
+        applyLayoutInsets();
+        if (modalOpen && quickPeekCtrl != null) {
+            quickPeekCtrl.updateLayoutForOrientation();
+            if (rootContainer != null) {
+                rootContainer.post(() -> {
+                    applyModalCardLayout();
+                    if (modalOpen && quickPeekCtrl != null) {
+                        quickPeekCtrl.updateLayoutForOrientation();
+                    }
+                });
+            }
         }
     }
 
@@ -1130,17 +1147,76 @@ public class MainActivity extends Activity {
     @SuppressWarnings("deprecation")
     private void applyInsets(WindowInsets insets) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            android.graphics.Insets sys = insets.getInsets(WindowInsets.Type.systemBars());
+            android.graphics.Insets sys = insets.getInsets(
+                    WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
             android.graphics.Insets ime = insets.getInsets(WindowInsets.Type.ime());
             safeTopPx = Math.max(dp(24), sys.top);
             safeBottomPx = Math.max(dp(12), sys.bottom);
+            safeLeftPx = Math.max(0, sys.left);
+            safeRightPx = Math.max(0, sys.right);
             imeBottomPx = Math.max(0, ime.bottom);
         } else {
             safeTopPx = Math.max(dp(24), insets.getSystemWindowInsetTop());
             safeBottomPx = Math.max(dp(12), insets.getSystemWindowInsetBottom());
+            safeLeftPx = Math.max(0, insets.getSystemWindowInsetLeft());
+            safeRightPx = Math.max(0, insets.getSystemWindowInsetRight());
             imeBottomPx = 0;
         }
         applyLayoutInsets();
+    }
+
+    private boolean isLandscapeModal() {
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        int w = (rootContainer != null && rootContainer.getWidth() > 0) ? rootContainer.getWidth() : dm.widthPixels;
+        int h = (rootContainer != null && rootContainer.getHeight() > 0) ? rootContainer.getHeight() : dm.heightPixels;
+        return w > h;
+    }
+
+    private int getModalAvailableHeightPx() {
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        int h = (rootContainer != null && rootContainer.getHeight() > 0) ? rootContainer.getHeight() : dm.heightPixels;
+        int topM = safeTopPx + dp(8);
+        int botM = Math.max(safeBottomPx, imeBottomPx) + dp(12);
+        return Math.max(dp(220), h - topM - botM);
+    }
+
+    private void applyModalCardLayout() {
+        if (modalCard == null || !(modalCard.getLayoutParams() instanceof FrameLayout.LayoutParams)) return;
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        int screenW = (rootContainer != null && rootContainer.getWidth() > 0) ? rootContainer.getWidth() : dm.widthPixels;
+        int screenH = (rootContainer != null && rootContainer.getHeight() > 0) ? rootContainer.getHeight() : dm.heightPixels;
+        boolean landscape = screenW > screenH;
+
+        FrameLayout.LayoutParams mLp = (FrameLayout.LayoutParams) modalCard.getLayoutParams();
+        int topM = safeTopPx + dp(8);
+        int botM = Math.max(safeBottomPx, imeBottomPx) + dp(12);
+
+        if (landscape) {
+            int shortSide = Math.min(screenW, screenH);
+            int portraitRefW = Math.min(shortSide - dp(24), dp(420));
+            int usableW = Math.max(dp(280), screenW - safeLeftPx - safeRightPx - dp(24));
+            int maxLandW = Math.max(dp(290), Math.round(usableW * 0.54f));
+            mLp.width = Math.max(dp(290), Math.min(portraitRefW, maxLandW));
+            mLp.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+            mLp.gravity = Gravity.END | Gravity.BOTTOM;
+            mLp.leftMargin = safeLeftPx + dp(12);
+            mLp.rightMargin = safeRightPx + dp(12);
+            mLp.topMargin = topM;
+            mLp.bottomMargin = botM;
+            modalCard.setPadding(dp(14), dp(13), dp(14), dp(13));
+        } else {
+            int maxPortW = dp(460);
+            int usableW = screenW - dp(24);
+            mLp.width = usableW <= maxPortW ? ViewGroup.LayoutParams.MATCH_PARENT : maxPortW;
+            mLp.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+            mLp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+            mLp.leftMargin = dp(12);
+            mLp.rightMargin = dp(12);
+            mLp.topMargin = topM;
+            mLp.bottomMargin = botM;
+            modalCard.setPadding(dp(18), dp(18), dp(18), dp(18));
+        }
+        modalCard.setLayoutParams(mLp);
     }
 
     private void applyLayoutInsets() {
@@ -1152,9 +1228,10 @@ public class MainActivity extends Activity {
         selLp.bottomMargin = safeBottomPx + dp(14);
         selectionBar.setLayoutParams(selLp);
 
-        FrameLayout.LayoutParams mLp = (FrameLayout.LayoutParams) modalCard.getLayoutParams();
-        mLp.bottomMargin = Math.max(safeBottomPx, imeBottomPx) + dp(12);
-        modalCard.setLayoutParams(mLp);
+        applyModalCardLayout();
+        if (modalOpen && quickPeekCtrl != null) {
+            quickPeekCtrl.updateLayoutForOrientation();
+        }
 
         FrameLayout.LayoutParams tLp = (FrameLayout.LayoutParams) toastTv.getLayoutParams();
         tLp.topMargin = safeTopPx + dp(14);
@@ -2101,9 +2178,14 @@ public class MainActivity extends Activity {
     // ============================================================
     private void showModalContent() {
         hideKeyboard();
+        applyModalCardLayout();
         modalOpen = true;
         syncBackgroundBlur();
-        UiKit.animateSheetIn(modalOverlay, modalCard, 60);
+        if (isLandscapeModal()) {
+            UiKit.animateSideSheetIn(modalOverlay, modalCard, 56);
+        } else {
+            UiKit.animateSheetIn(modalOverlay, modalCard, 60);
+        }
     }
 
     private void closeModal() {
@@ -2112,7 +2194,11 @@ public class MainActivity extends Activity {
         modalOpen = false;
         hideKeyboard();
         syncBackgroundBlur();
-        UiKit.animateSheetOut(modalOverlay, modalCard, 40);
+        if (isLandscapeModal()) {
+            UiKit.animateSideSheetOut(modalOverlay, modalCard, 48);
+        } else {
+            UiKit.animateSheetOut(modalOverlay, modalCard, 40);
+        }
     }
 
     private String resolveCreateTargetDir() {
@@ -2440,8 +2526,13 @@ public class MainActivity extends Activity {
             modalOverlay.animate().cancel();
             modalCard.setLayerType(View.LAYER_TYPE_HARDWARE, null);
             if (modalCard.getWidth() > 0 && modalCard.getHeight() > 0) {
-                modalCard.setPivotX(modalCard.getWidth() * 0.5f);
-                modalCard.setPivotY(modalCard.getHeight());
+                if (isLandscapeModal()) {
+                    modalCard.setPivotX(modalCard.getWidth());
+                    modalCard.setPivotY(modalCard.getHeight() * 0.5f);
+                } else {
+                    modalCard.setPivotX(modalCard.getWidth() * 0.5f);
+                    modalCard.setPivotY(modalCard.getHeight());
+                }
             }
         }
     }
@@ -2453,7 +2544,11 @@ public class MainActivity extends Activity {
         backSwipeFromLeft = fromLeftEdge;
 
         if (backAnimTarget == modalCard) {
-            modalCard.setTranslationY(eased * dp(44));
+            if (isLandscapeModal()) {
+                modalCard.setTranslationX(eased * dp(44));
+            } else {
+                modalCard.setTranslationY(eased * dp(44));
+            }
             float s = 1f - (eased * 0.04f);
             modalCard.setScaleX(s);
             modalCard.setScaleY(s);
@@ -2629,13 +2724,14 @@ public class MainActivity extends Activity {
             if (animate) {
                 modalOverlay.animate().alpha(1f).setDuration(160L).setInterpolator(UiKit.EASE_OUT).start();
                 target.animate()
-                        .translationY(0f).scaleX(1f).scaleY(1f)
+                        .translationX(0f).translationY(0f).scaleX(1f).scaleY(1f)
                         .setDuration(170L)
                         .setInterpolator(UiKit.EASE_OUT)
                         .withEndAction(() -> target.setLayerType(View.LAYER_TYPE_NONE, null))
                         .start();
             } else {
                 modalOverlay.setAlpha(1f);
+                target.setTranslationX(0f);
                 target.setTranslationY(0f);
                 target.setScaleX(1f);
                 target.setScaleY(1f);
