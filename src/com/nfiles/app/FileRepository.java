@@ -384,6 +384,11 @@ public final class FileRepository {
     // ASYNC QUICK PEEK + FULL PROPERTIES (Direct Bitmap + EXIF)
     // ============================================================
     public void loadQuickPeekAsync(String filePath, String volumeRootPath, Callback<QuickPeekInfo> cb) {
+        loadQuickPeekAsync(filePath, volumeRootPath, false, cb);
+    }
+
+    public void loadQuickPeekAsync(String filePath, String volumeRootPath, boolean propertiesOnly,
+                                   Callback<QuickPeekInfo> cb) {
         peekExecutor.execute(() -> {
             QuickPeekInfo info = new QuickPeekInfo();
             try {
@@ -424,10 +429,15 @@ public final class FileRepository {
                 info.mimeType = NFilesProvider.guessMimeType(f.getName());
 
                 if (isPreviewableImageExtension(ext)) {
-                    Bitmap bmp = decodeImageBitmapSync(filePath, 1800, info);
-                    if (bmp != null) {
-                        info.previewBitmap = bmp;
+                    if (propertiesOnly) {
                         info.isImage = true;
+                        info.dims = readImageDimsSync(filePath);
+                    } else {
+                        Bitmap bmp = decodeImageBitmapSync(filePath, 1800, info);
+                        if (bmp != null) {
+                            info.previewBitmap = bmp;
+                            info.isImage = true;
+                        }
                     }
                 } else if ("pdf".equals(ext)) {
                     info.isPdf = true;
@@ -500,6 +510,21 @@ public final class FileRepository {
             Bitmap bmp = decodeImageBitmapSync(filePath, maxSidePx, null);
             mainHandler.post(() -> cb.onResult(bmp));
         });
+    }
+
+    private String readImageDimsSync(String filePath) {
+        try {
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(filePath, bounds);
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null;
+            int rotDeg = readExifRotationDegrees(filePath);
+            int dispW = (rotDeg == 90 || rotDeg == 270) ? bounds.outHeight : bounds.outWidth;
+            int dispH = (rotDeg == 90 || rotDeg == 270) ? bounds.outWidth : bounds.outHeight;
+            return dispW + " × " + dispH;
+        } catch (Throwable ignored) {
+            return null;
+        }
     }
 
     private Bitmap decodeImageBitmapSync(String filePath, int maxSidePx, QuickPeekInfo optionalInfo) {

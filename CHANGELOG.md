@@ -1,5 +1,14 @@
 # Changelog — NFiles (`com.nfiles.app`)
 
+## [v0.9.2] — 2026-12-18
+
+### Propiedades dentro de la galería de imágenes
+- Al pulsar «Propiedades» en el carrusel a pantalla completa, el panel de propiedades se abre directamente encima de la galería sin cerrarla ni perder la imagen actual.
+- Modo compacto de solo propiedades (sin pestaña de resumen redundante) sobre un oscurecimiento suave que mantiene nítida la imagen de fondo, respetando el ancho adaptable en horizontal y el gesto atrás predictivo.
+- Carga instantánea de dimensiones EXIF sin decodificar una vista previa adicional y sincronización en vivo con la galería al marcar favorito, renombrar, borrar o usar «Ir a ubicación».
+
+---
+
 ## [v0.9.1] — 2026-12-15
 
 ### Quick Peek adaptable en horizontal

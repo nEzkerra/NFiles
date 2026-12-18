@@ -303,7 +303,6 @@ final class GalleryOverlayController {
             }
             FileItem cur = getCurrentItem();
             if (cur == null) return;
-            close();
             host.openProperties(cur.path);
         });
         LinearLayout.LayoutParams b1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
@@ -527,6 +526,17 @@ final class GalleryOverlayController {
             clearSelection();
             return;
         }
+        closeImmediateInternal();
+    }
+
+    void forceClose() {
+        if (!open) return;
+        deleteConfirmOverlay.animate().cancel();
+        deleteConfirmOverlay.setVisibility(View.GONE);
+        closeImmediateInternal();
+    }
+
+    private void closeImmediateInternal() {
         selectedPaths.clear();
         open = false;
         loadToken++;
@@ -544,6 +554,113 @@ final class GalleryOverlayController {
                     fullResCache.evictAll();
                 })
                 .start();
+    }
+
+    void refreshFavoriteState() {
+        if (!open) return;
+        syncFavIcon(false);
+    }
+
+    void onFileRenamed(String oldPath, String newPath) {
+        if (!open || oldPath == null || newPath == null || oldPath.equals(newPath)) return;
+        int idx = findIndexByPath(oldPath);
+        if (idx < 0) return;
+
+        Bitmap cached = fullResCache.remove(oldPath);
+        boolean wasSelected = selectedPaths.contains(oldPath);
+
+        java.io.File renamedFile = new java.io.File(newPath);
+        String newName = renamedFile.getName();
+        int dot = newName.lastIndexOf('.');
+        String extLower = (dot > 0 && dot < newName.length() - 1)
+                ? newName.substring(dot + 1).toLowerCase(Locale.ROOT) : "";
+
+        if (!FileRepository.isPreviewableImageExtension(extLower)) {
+            selectedPaths.remove(oldPath);
+            items.remove(idx);
+            if (items.isEmpty()) {
+                forceClose();
+                return;
+            }
+            if (currentIndex >= items.size()) {
+                currentIndex = items.size() - 1;
+            } else if (idx < currentIndex) {
+                currentIndex--;
+            }
+            rebuildFilmstrip();
+            showCurrentItem(0);
+            return;
+        }
+
+        if (cached != null && !cached.isRecycled()) {
+            fullResCache.put(newPath, cached);
+        }
+        if (wasSelected) {
+            LinkedHashSet<String> updatedSel = new LinkedHashSet<>(selectedPaths.size());
+            for (String p : selectedPaths) {
+                updatedSel.add(oldPath.equals(p) ? newPath : p);
+            }
+            selectedPaths.clear();
+            selectedPaths.addAll(updatedSel);
+        }
+
+        FileItem prev = items.get(idx);
+        FileItem updated = new FileItem(
+                renamedFile.getAbsolutePath(),
+                prev.relFolder,
+                newName,
+                false,
+                "image",
+                extLower.toUpperCase(Locale.ROOT),
+                renamedFile.exists() ? renamedFile.length() : prev.sizeBytes,
+                prev.dateText,
+                renamedFile.exists() ? renamedFile.lastModified() : prev.modified
+        );
+        items.set(idx, updated);
+        if (idx < thumbBound.size()) {
+            thumbBound.set(idx, Boolean.FALSE);
+        }
+        syncFavIcon(false);
+        syncSelectionUi(false);
+        bindVisibleFilmstrip();
+    }
+
+    void onFilesDeleted(List<String> paths) {
+        if (!open || paths == null || paths.isEmpty()) return;
+        boolean removedAny = false;
+        boolean removedCurrent = false;
+        for (String p : paths) {
+            if (p == null || new java.io.File(p).exists()) continue;
+            selectedPaths.remove(p);
+            fullResCache.remove(p);
+            int idx = findIndexByPath(p);
+            if (idx >= 0) {
+                items.remove(idx);
+                removedAny = true;
+                if (idx == currentIndex) {
+                    removedCurrent = true;
+                } else if (idx < currentIndex) {
+                    currentIndex--;
+                }
+            }
+        }
+        if (!removedAny) return;
+        if (items.isEmpty()) {
+            forceClose();
+            return;
+        }
+        if (currentIndex >= items.size()) {
+            currentIndex = items.size() - 1;
+        } else if (currentIndex < 0) {
+            currentIndex = 0;
+        }
+        rebuildFilmstrip();
+        if (removedCurrent) {
+            showCurrentItem(0);
+        } else {
+            syncSelectionUi(false);
+            syncArrowButtons();
+        }
     }
 
     private int findIndexByPath(String path) {

@@ -1,6 +1,6 @@
 # NFiles (`com.nfiles.app`) — Project Handoff & Architecture Guide
 
-> **Current Version:** `v0.9.1` (`versionCode 18`) — 100% Native Android (Pure Java, Android SDK 35, 120 Hz, zero WebView, zero external dependencies).
+> **Current Version:** `v0.9.2` (`versionCode 19`) — 100% Native Android (Pure Java, Android SDK 35, 120 Hz, zero WebView, zero external dependencies).
 > **Visible App Name:** `NFiles` (`android:label="NFiles"`)
 > **Android Package ID:** `com.nfiles.app`
 > **Primary Repository (GitHub):** `nEzkerra/NFiles` (public)
@@ -29,8 +29,8 @@
   - Always run strict lint verification: `javac -Xlint:all,-options,-deprecation -Werror` (must have 0 errors and 0 warnings).
 - **Mandatory Versioning & GitHub Release Policy:**
   - **Every code modification MUST bump the app version** (`android:versionCode` +1 and semantic `android:versionName`):
-    - **Minor modifications** (bug fixes, refactors, code cleanup, small adjustments): increment the patch number (e.g., `0.9.1` → `0.9.2`).
-    - **Major modifications** (significant new features or architectural changes): increment the minor/major number (e.g., `0.9.1` → `0.10.0`).
+    - **Minor modifications** (bug fixes, refactors, code cleanup, small adjustments): increment the patch number (e.g., `0.9.2` → `0.9.3`).
+    - **Major modifications** (significant new features or architectural changes): increment the minor/major number (e.g., `0.9.2` → `0.10.0`).
     - Keep all version references synchronized before building: `AndroidManifest.xml` (`versionCode` & `versionName`), `UpdateController.CURRENT_VERSION`, `CHANGELOG.md`, and `NFILES_HANDOFF.md` (`build.sh` reads `versionName` automatically from `AndroidManifest.xml` and honors `ANDROID_SDK_ROOT`/`ANDROID_HOME`).
   - **GitHub (`nEzkerra/NFiles`) + GitHub Releases + GitHub Actions is the primary release flow:**
     - Commit source changes cleanly to GitHub (never commit `build/`, `*.keystore`, `*.jks`, `.signing.env`, or `*.apk`).
@@ -39,7 +39,7 @@
 
 ---
 
-## 2. Implemented Feature Set (Up to `v0.9.1`)
+## 2. Implemented Feature Set (Up to `v0.9.2`)
 
 1. **Main File Explorer (`MainActivity.java`, `ExplorerAdapter.java`, `FileRepository.java`):**
    - Multi-volume switcher pills (`INT`, `SD`, `USB` / OTG) with live storage usage.
@@ -66,7 +66,7 @@
    - Star (`★`/`☆`) circular button on the **left** of the search bar, mirroring Quick Settings (GPU `RenderEffect` blur + spring expansion animation).
    - **Launcher Folder Shortcut:** Quick Peek header pin button (`NFilesIcons.PIN_SHORTCUT`) using `ShortcutManager.requestPinShortcut` (adaptive monochrome icon with accent dot, opens folder directly via `singleTop`).
    - **Responsive Quick Peek Modal (`Resumen` / `Propiedades` tabs, Portrait Bottom Sheet ↔ Landscape Right-Anchored Side Sheet):** Keeps consistent portrait card width anchored on the right edge in landscape (respecting status bar & display cutouts), with pinned header/tabs/action buttons, bounded scrollable center body, and live rotation support.
-     - **Pinch-to-Zoom (`ZoomImageView`) + Visor Pro Swipe Gallery (`GalleryOverlayController.java`):** EXIF-rotated high-res preview with native 120 Hz pinch-to-zoom (1×–5×), double-tap (1×↔2.5×), `Reset 1×` pill, and `⛶` launching Fullscreen Swipe Gallery (`1×`–`6×` zoom, swipe between folder images, lazy-bound bottom thumbnail filmstrip with ordered `#1..#N` multi-selection & `image/*` batch share, adaptive 3-pill bottom bar, favorites, properties, inline delete).
+     - **Pinch-to-Zoom (`ZoomImageView`) + Visor Pro Swipe Gallery (`GalleryOverlayController.java`):** EXIF-rotated high-res preview with native 120 Hz pinch-to-zoom (1×–5×), double-tap (1×↔2.5×), `Reset 1×` pill, and `⛶` launching Fullscreen Swipe Gallery (`1×`–`6×` zoom, swipe between folder images, lazy-bound bottom thumbnail filmstrip with ordered `#1..#N` multi-selection & `image/*` batch share, adaptive 3-pill bottom bar, favorites, inline delete, and **in-gallery Properties-only Quick Peek** overlaid on a soft dim scrim with zero blur, zero redundant bitmap decode, predictive back dismissal, and live favorite/rename/delete/location sync).
      - **Native PDF Viewer (`PdfViewerController.java`):** Thread-confined `PdfRenderer` rendering on crisp white paper inside Quick Peek (`‹ X / Y ›` page bar + pinch-to-zoom) and centered fullscreen Reader (`1×`–`6×`, 3-page LRU cache, horizontal swipe, smooth post-zoom panning, synced page state).
      - **Real-Time PCM FFT DotMatrix Audio Player (`AudioDotEngine.java`, `DotEqualizerView.java`, `DotScrubberView.java`):** Supports `.mp3`, `.m4a`, `.opus`, `.ogg`, `.oga`, `.flac`, `.wav`, `.aac`, `.amr`, `.mka`, `.3ga`, `.aif`, etc. via `MediaExtractor` + `MediaCodec` + `AudioTrack` (automatic `MediaPlayer` fallback), starting paused/ready with **0 permissions** and driving a **16×8** left-to-right **Radix-2 1024-pt FFT** visualizer with decaying peaks + 24-dot interactive Canvas scrubber; releases cleanly on close and pauses on `onPause`.
      - **Native Quick Text / JSON / MD / Code Editor (`TextEditorController.java`):** Accessible via **`Editar`** button in Quick Peek for all recognized text/code files (up to 2 MB), featuring Canvas synchronized line-number gutter, inline Find (`‹`/`›`), word-wrap toggle, live UTF-8 byte & line count, unsaved changes prompt, and `org.json` live validation + pretty-formatting.

@@ -54,6 +54,7 @@ final class FabAndModalsController {
         boolean isStorageOpen();
         void triggerStorageScan();
         void onDeleteConfirmed(List<String> paths);
+        void onItemRenamed(String oldPath, String newPath);
         void onFabBubblesChanged();
     }
 
@@ -809,6 +810,9 @@ final class FabAndModalsController {
             host.closeModal();
             host.showToast("OK".equals(res) ? strings.fmt("renamed_to", name) : res);
             if ("OK".equals(res)) {
+                String parentDir = slash >= 0 ? path.substring(0, slash) : "";
+                String newPath = parentDir.isEmpty() ? name : (parentDir + "/" + name);
+                host.onItemRenamed(path, newPath);
                 host.refreshListing(false);
                 if (host.isStorageOpen()) host.triggerStorageScan();
             }

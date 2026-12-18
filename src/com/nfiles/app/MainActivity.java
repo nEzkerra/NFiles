@@ -501,7 +501,40 @@ public class MainActivity extends Activity {
             @Override public void onDeleteConfirmed(List<String> paths) {
                 clearSelection();
                 AtomicBoolean cancelFlag = transferCtrl.beginCancellableOp();
-                repo.deleteItemsAsync(paths, cancelFlag, transferCtrl.getOperationListener());
+                FileRepository.OperationListener base = transferCtrl.getOperationListener();
+                repo.deleteItemsAsync(paths, cancelFlag, new FileRepository.OperationListener() {
+                    @Override public void onProgress(FileModels.ProgressInfo info) {
+                        base.onProgress(info);
+                    }
+                    @Override public void onDone(String message, boolean shouldRefresh) {
+                        base.onDone(message, shouldRefresh);
+                        if (shouldRefresh && paths != null) {
+                            boolean favChanged = false;
+                            for (String p : paths) {
+                                if (p != null && !new File(p).exists() && favoritePaths.remove(p)) {
+                                    favChanged = true;
+                                }
+                            }
+                            if (favChanged) {
+                                prefs.setFavoritePaths(favoritePaths);
+                                syncFavButtonIcon();
+                            }
+                            if (galleryCtrl != null && galleryCtrl.isOpen()) {
+                                galleryCtrl.onFilesDeleted(paths);
+                            }
+                        }
+                    }
+                });
+            }
+            @Override public void onItemRenamed(String oldPath, String newPath) {
+                if (oldPath != null && newPath != null && favoritePaths.remove(oldPath)) {
+                    favoritePaths.add(newPath);
+                    prefs.setFavoritePaths(favoritePaths);
+                    syncFavButtonIcon();
+                }
+                if (galleryCtrl != null && galleryCtrl.isOpen()) {
+                    galleryCtrl.onFileRenamed(oldPath, newPath);
+                }
             }
             @Override public void onFabBubblesChanged() { syncBackCallbackState(); }
         });
@@ -538,7 +571,7 @@ public class MainActivity extends Activity {
         fabModalsCtrl.closeFabBubbles(false);
         if (textEditorCtrl.isOpen()) textEditorCtrl.onBackPressed();
         if (pdfCtrl.isOpen()) pdfCtrl.close();
-        if (galleryCtrl.isOpen()) galleryCtrl.close();
+        if (galleryCtrl.isOpen()) galleryCtrl.forceClose();
         if (modalOpen) closeModal();
         if (quickPanels.isQsOpen()) quickPanels.closeQS();
         if (quickPanels.isFavOpen()) quickPanels.closeFavorites();
@@ -910,12 +943,14 @@ public class MainActivity extends Activity {
         quickPanels.buildOverlays(rootContainer);
         settingsCtrl.buildLanguagePopup(rootContainer);
 
-        // 5. Bottom-Sheet Modal Overlay
+        // 5. Fullscreen Image Gallery (sits below modalOverlay so Properties/Rename/Delete open over it)
+        galleryCtrl.buildOverlay(rootContainer);
+
+        // 6. Bottom-Sheet / Side-Sheet Modal Overlay
         buildModalOverlay();
 
-        // 6. Dot-Matrix Progress, Conflict Resolution, Gallery, PDF Reader & Text Editor Overlays
+        // 7. Dot-Matrix Progress, Conflict Resolution, PDF Reader & Text Editor Overlays
         transferCtrl.buildOverlays(rootContainer);
-        galleryCtrl.buildOverlay(rootContainer);
         pdfCtrl.buildOverlay(rootContainer);
         textEditorCtrl.buildOverlay(rootContainer);
 
@@ -1643,6 +1678,9 @@ public class MainActivity extends Activity {
         if (parentPath == null || parentPath.isEmpty()) return;
         cancelActivePredictiveTransitionImmediate();
         closeModal();
+        if (galleryCtrl != null && galleryCtrl.isOpen()) {
+            galleryCtrl.forceClose();
+        }
         if (storageOpen) {
             storageOpen = false;
             storageScreen.animate().cancel();
@@ -1782,6 +1820,10 @@ public class MainActivity extends Activity {
     }
 
     private void openGalleryForImage(String path, Bitmap initialBitmap) {
+        if (galleryCtrl != null && galleryCtrl.isOpen()) {
+            closeModal();
+            return;
+        }
         closeModal();
         List<FileItem> siblings = new ArrayList<>();
         boolean containsTarget = false;
@@ -1996,6 +2038,7 @@ public class MainActivity extends Activity {
         syncFavButtonIcon();
         renderExplorer(false);
         if (quickPanels.isFavOpen()) quickPanels.refreshFavoritesPanel();
+        if (galleryCtrl != null && galleryCtrl.isOpen()) galleryCtrl.refreshFavoriteState();
         showToast(strings.get(added ? "fav_added" : "fav_removed"));
         return added;
     }
@@ -2302,11 +2345,11 @@ public class MainActivity extends Activity {
     private boolean handleInternalBack() {
         if (textEditorCtrl.isOpen()) { textEditorCtrl.onBackPressed(); return true; }
         if (pdfCtrl.isOpen()) { pdfCtrl.close(); return true; }
-        if (galleryCtrl.isOpen()) { galleryCtrl.close(); return true; }
         if (transferCtrl.isConflictOpen()) { transferCtrl.cancelPendingConflict(); return true; }
         if (transferCtrl.isProgressOpen()) { return true; }
-        if (settingsCtrl.isLangPopupOpen()) { settingsCtrl.closeLanguagePopup(); return true; }
         if (modalOpen) { closeModal(); return true; }
+        if (galleryCtrl.isOpen()) { galleryCtrl.close(); return true; }
+        if (settingsCtrl.isLangPopupOpen()) { settingsCtrl.closeLanguagePopup(); return true; }
         if (quickPanels.isQsOpen()) { quickPanels.closeQS(); return true; }
         if (quickPanels.isFavOpen()) { quickPanels.closeFavorites(); return true; }
         if (settingsCtrl.isSettingsOpen()) { settingsCtrl.closeSettings(); return true; }
@@ -2356,12 +2399,14 @@ public class MainActivity extends Activity {
     }
 
     private View resolvePredictiveBackTarget() {
-        if (textEditorCtrl.isOpen() || pdfCtrl.isOpen() || galleryCtrl.isOpen()
-                || transferCtrl.isConflictOpen() || transferCtrl.isProgressOpen()
-                || settingsCtrl.isLangPopupOpen()) {
+        if (textEditorCtrl.isOpen() || pdfCtrl.isOpen()
+                || transferCtrl.isConflictOpen() || transferCtrl.isProgressOpen()) {
             return null;
         }
         if (modalOpen) return modalCard;
+        if (galleryCtrl.isOpen() || settingsCtrl.isLangPopupOpen()) {
+            return null;
+        }
         if (quickPanels.isQsOpen() || quickPanels.isFavOpen()) {
             return null;
         }

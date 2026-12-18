@@ -88,6 +88,7 @@ final class QuickPeekController {
     private View activeAudioPlayPause = null;
     private View activeAudioSeekFwd = null;
     private boolean activeHasGoToLocation = false;
+    private boolean activePropertiesOnly = false;
 
     QuickPeekController(Context ctx, ThemePalette theme, AppStrings strings,
                         FileRepository repo, PdfViewerController pdfCtrl, Host host) {
@@ -147,6 +148,7 @@ final class QuickPeekController {
         activeAudioPlayPause = null;
         activeAudioSeekFwd = null;
         activeHasGoToLocation = false;
+        activePropertiesOnly = false;
     }
 
     void onDestroy() {
@@ -154,19 +156,22 @@ final class QuickPeekController {
     }
 
     void updateLayoutForOrientation() {
-        if (!host.isModalOpen() || activeOverviewScroll == null) return;
+        if (!host.isModalOpen() || (activeOverviewScroll == null && activePropsScroll == null)) return;
         applyResponsiveSizing();
     }
 
-    private int computeBodyMaxHeightPx(boolean landscape, boolean hasGoToLocation) {
+    private int computeBodyMaxHeightPx(boolean landscape, boolean hasGoToLocation, boolean propertiesOnly) {
         int availH = host.getModalAvailableHeightPx();
-        int chromeH = dp(landscape ? 158 : 206) + (hasGoToLocation ? dp(48) : 0);
+        int baseChromeDp = propertiesOnly
+                ? (landscape ? 114 : 162)
+                : (landscape ? 158 : 206);
+        int chromeH = dp(baseChromeDp) + (hasGoToLocation ? dp(48) : 0);
         return Math.max(dp(112), availH - chromeH);
     }
 
     private void applyResponsiveSizing() {
         boolean landscape = host.isLandscapeModal();
-        int bodyMaxH = computeBodyMaxHeightPx(landscape, activeHasGoToLocation);
+        int bodyMaxH = computeBodyMaxHeightPx(landscape, activeHasGoToLocation, activePropertiesOnly);
         int vGap = dp(landscape ? 8 : 12);
 
         if (activeTabSeg != null && activeTabSeg.getLayoutParams() instanceof LinearLayout.LayoutParams) {
@@ -184,7 +189,8 @@ final class QuickPeekController {
             }
         }
         if (activePropsScroll != null) {
-            activePropsScroll.setMaxHeightPx(landscape ? bodyMaxH : Math.min(dp(310), bodyMaxH));
+            int propsPortraitCap = activePropertiesOnly ? dp(380) : dp(310);
+            activePropsScroll.setMaxHeightPx(landscape ? bodyMaxH : Math.min(propsPortraitCap, bodyMaxH));
             if (activePropsScroll.getLayoutParams() instanceof LinearLayout.LayoutParams) {
                 LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) activePropsScroll.getLayoutParams();
                 lp.topMargin = vGap;
@@ -236,7 +242,7 @@ final class QuickPeekController {
         openQuickPeek(modalCard, path, allowGoToLocation, false);
     }
 
-    void openQuickPeek(LinearLayout modalCard, String path, boolean allowGoToLocation, boolean startOnPropsTab) {
+    void openQuickPeek(LinearLayout modalCard, String path, boolean allowGoToLocation, boolean propertiesOnly) {
         onModalClosed();
         modalCard.removeAllViews();
 
@@ -261,76 +267,88 @@ final class QuickPeekController {
         modalCard.addView(loadingBox);
         host.showModalContent();
 
-        repo.loadQuickPeekAsync(path, host.getActiveVolumeRoot(), info -> {
+        repo.loadQuickPeekAsync(path, host.getActiveVolumeRoot(), propertiesOnly, info -> {
             if (!host.isModalOpen()) return;
             if (info.error != null) {
                 host.closeModal();
                 host.showToast(info.error);
                 return;
             }
-            populateQuickPeekModal(modalCard, info, allowGoToLocation, startOnPropsTab);
+            populateQuickPeekModal(modalCard, info, allowGoToLocation, propertiesOnly);
         });
     }
 
     private void populateQuickPeekModal(LinearLayout modalCard, QuickPeekInfo info,
-                                        boolean allowGoToLocation, boolean startOnPropsTab) {
+                                        boolean allowGoToLocation, boolean propertiesOnly) {
         clearResponsiveRefs();
         modalCard.removeAllViews();
-        modalCard.addView(buildQuickPeekHeader(info));
+        modalCard.addView(buildQuickPeekHeader(info, propertiesOnly));
 
         boolean hasGoToLoc = allowGoToLocation && info.parentPath != null && !info.parentPath.isEmpty();
         activeHasGoToLocation = hasGoToLoc;
+        activePropertiesOnly = propertiesOnly;
         boolean landscape = host.isLandscapeModal();
-        int bodyMaxH = computeBodyMaxHeightPx(landscape, hasGoToLoc);
+        int bodyMaxH = computeBodyMaxHeightPx(landscape, hasGoToLoc, propertiesOnly);
         int vGap = dp(landscape ? 8 : 12);
 
-        LinearLayout tabSeg = new LinearLayout(ctx);
-        tabSeg.setOrientation(LinearLayout.HORIZONTAL);
-        tabSeg.setPadding(dp(4), dp(4), dp(4), dp(4));
-        tabSeg.setBackground(ThemePalette.rounded(theme.surface2, dp(99), 0, 0));
+        if (propertiesOnly) {
+            UiKit.MaxHeightScrollView propsScroll = buildPropertiesPane(info);
+            propsScroll.setVisibility(View.VISIBLE);
+            LinearLayout.LayoutParams psLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            psLp.topMargin = vGap;
+            psLp.bottomMargin = vGap;
+            modalCard.addView(propsScroll, psLp);
+            activePropsScroll = propsScroll;
+        } else {
+            LinearLayout tabSeg = new LinearLayout(ctx);
+            tabSeg.setOrientation(LinearLayout.HORIZONTAL);
+            tabSeg.setPadding(dp(4), dp(4), dp(4), dp(4));
+            tabSeg.setBackground(ThemePalette.rounded(theme.surface2, dp(99), 0, 0));
 
-        TextView tabOverview = new TextView(ctx);
-        tabOverview.setText(strings.get("qp_tab_overview"));
-        tabOverview.setGravity(Gravity.CENTER);
-        tabOverview.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
-        tabOverview.setPadding(dp(10), dp(7), dp(10), dp(7));
-        tabSeg.addView(tabOverview, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            TextView tabOverview = new TextView(ctx);
+            tabOverview.setText(strings.get("qp_tab_overview"));
+            tabOverview.setGravity(Gravity.CENTER);
+            tabOverview.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+            tabOverview.setPadding(dp(10), dp(7), dp(10), dp(7));
+            tabSeg.addView(tabOverview, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        TextView tabProps = new TextView(ctx);
-        tabProps.setText(strings.get("qp_tab_props"));
-        tabProps.setGravity(Gravity.CENTER);
-        tabProps.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
-        tabProps.setPadding(dp(10), dp(7), dp(10), dp(7));
-        tabSeg.addView(tabProps, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            TextView tabProps = new TextView(ctx);
+            tabProps.setText(strings.get("qp_tab_props"));
+            tabProps.setGravity(Gravity.CENTER);
+            tabProps.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+            tabProps.setPadding(dp(10), dp(7), dp(10), dp(7));
+            tabSeg.addView(tabProps, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        LinearLayout.LayoutParams tsLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        tsLp.topMargin = vGap;
-        modalCard.addView(tabSeg, tsLp);
-        activeTabSeg = tabSeg;
+            LinearLayout.LayoutParams tsLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            tsLp.topMargin = vGap;
+            modalCard.addView(tabSeg, tsLp);
+            activeTabSeg = tabSeg;
 
-        LinearLayout overviewPane = buildOverviewPane(info);
-        UiKit.MaxHeightScrollView overviewScroll = new UiKit.MaxHeightScrollView(ctx, bodyMaxH);
-        overviewScroll.setVerticalScrollBarEnabled(false);
-        overviewScroll.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
-        overviewScroll.addView(overviewPane, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        LinearLayout.LayoutParams bodyLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        bodyLp.topMargin = vGap;
-        bodyLp.bottomMargin = vGap;
-        modalCard.addView(overviewScroll, bodyLp);
-        activeOverviewScroll = overviewScroll;
+            LinearLayout overviewPane = buildOverviewPane(info);
+            UiKit.MaxHeightScrollView overviewScroll = new UiKit.MaxHeightScrollView(ctx, bodyMaxH);
+            overviewScroll.setVerticalScrollBarEnabled(false);
+            overviewScroll.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
+            overviewScroll.addView(overviewPane, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            LinearLayout.LayoutParams bodyLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            bodyLp.topMargin = vGap;
+            bodyLp.bottomMargin = vGap;
+            modalCard.addView(overviewScroll, bodyLp);
+            activeOverviewScroll = overviewScroll;
 
-        UiKit.MaxHeightScrollView propsScroll = buildPropertiesPane(info);
-        LinearLayout.LayoutParams psLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        psLp.topMargin = vGap;
-        psLp.bottomMargin = vGap;
-        modalCard.addView(propsScroll, psLp);
-        activePropsScroll = propsScroll;
+            UiKit.MaxHeightScrollView propsScroll = buildPropertiesPane(info);
+            LinearLayout.LayoutParams psLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            psLp.topMargin = vGap;
+            psLp.bottomMargin = vGap;
+            modalCard.addView(propsScroll, psLp);
+            activePropsScroll = propsScroll;
 
-        setupTabSwitcher(tabOverview, tabProps, overviewScroll, propsScroll, startOnPropsTab);
+            setupTabSwitcher(tabOverview, tabProps, overviewScroll, propsScroll, false);
+        }
 
         if (hasGoToLoc) {
             LinearLayout.LayoutParams locLp = new LinearLayout.LayoutParams(
@@ -343,13 +361,19 @@ final class QuickPeekController {
         applyResponsiveSizing();
     }
 
-    private LinearLayout buildQuickPeekHeader(QuickPeekInfo info) {
-        String tagKey = "quick_peek_tag";
-        if (info.isPdf) tagKey = "qp_pdf_tag";
-        else if (info.isAudio) tagKey = "qp_audio_tag";
+    private LinearLayout buildQuickPeekHeader(QuickPeekInfo info, boolean propertiesOnly) {
+        String eyebrow;
+        if (propertiesOnly) {
+            eyebrow = strings.get("qp_tab_props").toUpperCase(Locale.ROOT);
+        } else {
+            String tagKey = "quick_peek_tag";
+            if (info.isPdf) tagKey = "qp_pdf_tag";
+            else if (info.isAudio) tagKey = "qp_audio_tag";
+            eyebrow = strings.get(tagKey);
+        }
 
         LinearLayout hdr = UiKit.createEyebrowHeader(
-                ctx, theme, strings.get(tagKey), info.name, 34, host::closeModal);
+                ctx, theme, eyebrow, info.name, 34, host::closeModal);
 
         int insertIdx = hdr.getChildCount() - 1;
         if (info.isDir) {
